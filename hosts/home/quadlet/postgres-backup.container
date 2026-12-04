@@ -1,0 +1,29 @@
+# One pg_dump of the `home` database into /var/srv/media/backups/postgres, run by
+# postgres-backup.timer (nightly). Custom format, kept 14 days. A failed dump leaves no file.
+[Unit]
+Description=Dump the Home PostgreSQL database
+Requires=postgres.service
+After=postgres.service
+
+[Container]
+ContainerName=postgres-backup
+Image=docker.io/library/postgres:18.6-alpine@sha256:9ba53c7d41ea093baf5c1ba635ba5434c4f979880527d49bb7d9237d3193085b
+Network=backend.network
+# The host user's own id, so the dumps on the media disk belong to the user. The media disk
+# carries no SELinux labels of its own, so the label is off for this container (as for home-server).
+UserNS=keep-id
+SecurityLabelDisable=true
+ReadOnly=true
+DropCapability=ALL
+NoNewPrivileges=true
+Tmpfs=/tmp
+Volume=/var/srv/media/backups/postgres:/backups
+Secret=postgres-password,type=env,target=PGPASSWORD
+Environment=PGHOST=postgres
+Environment=PGUSER=home
+Environment=PGDATABASE=home
+Exec=sh -c 'set -eu; f=/backups/home-$(date -u +%Y%m%dT%H%M%SZ).dump; pg_dump -Fc -f "$f.part" && mv "$f.part" "$f"; find /backups -name "home-*.dump" -mtime +14 -delete; echo "postgres-backup: $f"'
+
+[Service]
+Type=oneshot
+TimeoutStartSec=3600

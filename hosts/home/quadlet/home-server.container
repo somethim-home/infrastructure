@@ -1,0 +1,75 @@
+# The Home server (sign-in, Cinema, Library; the backend of Medley) as a rootless Podman Quadlet.
+# Based on deploy/podman/home-server.container in the home repository. Published on 127.0.0.1
+# only; `tailscale serve` puts it on the tailnet over HTTPS (RUNBOOK.md, "Home server on uCore").
+[Unit]
+Description=Home server
+Documentation=https://github.com/somethim-home/home
+Wants=network-online.target postgres.service valkey.service
+After=network-online.target postgres.service valkey.service
+
+[Container]
+ContainerName=home-server
+# A private image: `podman login ghcr.io` once as this user. Change the repository here when the
+# image is built from somethim/medley.
+Image=ghcr.io/somethim-home/home-server:latest
+# podman-auto-update.timer pulls a newer :latest and restarts the unit, rolling back if the new
+# container does not come up healthy.
+AutoUpdate=registry
+# home: a route out (mail, TMDB, Gutenberg). backend: postgres and valkey, internal.
+Network=home.network
+Network=backend.network
+PublishPort=127.0.0.1:8080:8080
+
+# The container's 65532 is the host user (core), so the media folders it writes belong to core
+# and need no group or ACL. Uncomment nothing else: the root is read-only, no capabilities.
+UserNS=keep-id:uid=65532,gid=65532
+User=65532:65532
+ReadOnly=true
+DropCapability=ALL
+NoNewPrivileges=true
+Memory=1536m
+Tmpfs=/tmp
+# The media disk is shared and carries no container labels; relabelling a whole library is slow
+# and changes it. SELinux separation is off for this one container; every other fence stays.
+SecurityLabelDisable=true
+
+Volume=home-data.volume:/data
+# Films: uploads and .nfo/pictures are written here. Series: read only (Home keeps its pictures
+# in its cache for a read-only folder). Library: books and their catalogue, written.
+Volume=/var/srv/media/movies:/media/films
+Volume=/var/srv/media/shows:/media/series:ro
+Volume=/var/srv/media/home-books:/books
+
+# NVENC through the CDI spec of the NVIDIA Container Toolkit (nvidia.com/gpu=all).
+AddDevice=nvidia.com/gpu=all
+Environment=NVIDIA_DRIVER_CAPABILITIES=compute,video,utility
+
+Secret=home-secret-key,type=mount,target=/run/secrets/secret.key,uid=65532,gid=65532,mode=0400
+Secret=home-data-key,type=mount,target=/run/secrets/data.key,uid=65532,gid=65532,mode=0400
+Secret=home-smtp-password,type=mount,target=/run/secrets/smtp_password,uid=65532,gid=65532,mode=0400
+Environment=HOME_SECRET_KEY_FILE=/run/secrets/secret.key
+Environment=HOME_DATA_KEY_FILE=/run/secrets/data.key
+Environment=HOME_SMTP_PASSWORD_FILE=/run/secrets/smtp_password
+# The backend's connection strings, with their passwords, as secrets in the environment. The app
+# does not read them yet; they are there for when it does.
+Secret=home-database-url,type=env,target=DATABASE_URL
+Secret=home-valkey-url,type=env,target=VALKEY_URL
+# Everything else, no secrets (hosts/home/home.env, copied to ~/.config/home/home.env).
+EnvironmentFile=%h/.config/home/home.env
+
+HealthCmd=["/home-server", "healthcheck"]
+HealthInterval=30s
+HealthTimeout=5s
+HealthStartPeriod=10s
+HealthRetries=3
+HealthOnFailure=kill
+Notify=healthy
+
+[Service]
+Restart=always
+RestartSec=5
+# The first start pulls the image.
+TimeoutStartSec=900
+
+[Install]
+WantedBy=default.target

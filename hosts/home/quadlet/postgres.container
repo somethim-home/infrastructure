@@ -1,0 +1,43 @@
+# PostgreSQL 18 for the Home backend (Medley's music, shows, movies, books, taste). Only on the
+# internal `backend` network, published nowhere. The password is a podman secret.
+# 18.6-alpine, pinned by the multi-arch index digest; move it by hand (a major upgrade needs a
+# dump and restore, the data directory is per major).
+[Unit]
+Description=PostgreSQL (Home backend)
+Wants=network-online.target
+After=network-online.target
+
+[Container]
+ContainerName=postgres
+Image=docker.io/library/postgres:18.6-alpine@sha256:9ba53c7d41ea093baf5c1ba635ba5434c4f979880527d49bb7d9237d3193085b
+Network=backend.network
+User=999:999
+ReadOnly=true
+DropCapability=ALL
+NoNewPrivileges=true
+Tmpfs=/tmp
+Tmpfs=/run/postgresql
+# So the secret can be mounted on a read-only root.
+Tmpfs=/run/secrets
+# 18's image keeps the cluster under /var/lib/postgresql/18/docker.
+Volume=postgres-data.volume:/var/lib/postgresql
+Secret=postgres-password,type=mount,target=/run/secrets/postgres_password,uid=999,gid=999,mode=0400
+Environment=POSTGRES_USER=home
+Environment=POSTGRES_DB=home
+Environment=POSTGRES_PASSWORD_FILE=/run/secrets/postgres_password
+# Passwords only, checksums on (new clusters).
+Environment=POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --data-checksums
+HealthCmd=["pg_isready", "-U", "home", "-d", "home"]
+HealthInterval=15s
+HealthTimeout=5s
+HealthStartPeriod=30s
+HealthRetries=5
+Notify=healthy
+
+[Service]
+Restart=always
+RestartSec=5
+TimeoutStartSec=600
+
+[Install]
+WantedBy=default.target

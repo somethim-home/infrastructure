@@ -1,0 +1,3 @@
+# home-server's own data: home.db, media.db, caches. `podman volume export home-data` backs it up.
+[Volume]
+VolumeName=home-data

@@ -1,0 +1,4 @@
+# Home's own network, with a route out: home-server reaches mail (Resend), TMDB and Gutenberg
+# through it. Nothing but home-server is on it.
+[Network]
+NetworkName=home

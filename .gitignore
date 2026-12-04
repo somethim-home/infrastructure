@@ -4,3 +4,8 @@ ansible_password.txt
 .env
 vars.json
 *.vars.json
+
+# The Home host: local settings and secrets, never committed
+hosts/home/home.env
+hosts/home/secrets/*
+!hosts/home/secrets/.gitkeep

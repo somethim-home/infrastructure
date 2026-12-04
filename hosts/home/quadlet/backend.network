@@ -1,0 +1,5 @@
+# The internal network of the backend: postgres and valkey live only here, and home-server (and the
+# dump job) join it. Internal: no route out of it and nothing published from it.
+[Network]
+NetworkName=backend
+Internal=true
