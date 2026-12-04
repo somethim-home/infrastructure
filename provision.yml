@@ -13,8 +13,10 @@
       tags: [always]
       ansible.builtin.assert:
         that:
-          - infra_host | default('') in ['home', 'hetzner']
-        fail_msg: "Name the host: -e infra_host=home or -e infra_host=hetzner (the inventory group of the same name)."
+          - infra_host | default('') == 'hetzner'
+        fail_msg: >-
+          Ansible provisions the hetzner host only (-e infra_host=hetzner). The home host runs uCore with rootless
+          Podman and is deployed by scripts/deploy-home.sh (RUNBOOK.md, "Home server on uCore").
         quiet: true
 
 - name: Provision the server from the owner's machine

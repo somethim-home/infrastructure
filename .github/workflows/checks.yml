@@ -70,7 +70,6 @@ jobs:
         run: |
           ansible-playbook --syntax-check -i localhost, release.yml
           ansible-playbook --syntax-check -i inventory/hosts.example -e infra_host=hetzner provision.yml
-          ansible-playbook --syntax-check -i inventory/hosts.example -e infra_host=home provision.yml
 
       - name: Placeholder credential guards
         run: bash ci/placeholder-guards.sh
@@ -89,9 +88,12 @@ jobs:
           curl -fsSL -o "${RUNNER_TEMP}/shellcheck.tar.xz" https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz
           echo "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  ${RUNNER_TEMP}/shellcheck.tar.xz" | sha256sum --check --strict
           tar -xJf "${RUNNER_TEMP}/shellcheck.tar.xz" -C "${RUNNER_TEMP}"
-          "${RUNNER_TEMP}/shellcheck-v0.11.0/shellcheck" build-bundle.sh release-images.sh ci/*.sh \
+          "${RUNNER_TEMP}/shellcheck-v0.11.0/shellcheck" build-bundle.sh release-images.sh ci/*.sh scripts/deploy-home.sh \
             roles/common/files/infra-deploy-gate roles/common/files/infra-apply roles/host/files/infra-firewall roles/host/files/infra-backup \
             roles/host/files/infra-pg-backup roles/quiet/files/infra-quiet
+
+      - name: Home host deploy files (Quadlet units, deploy script)
+        run: bash ci/home-host.sh
 
       - name: Install the Docker Compose the host runs
         run: |

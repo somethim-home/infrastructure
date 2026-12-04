@@ -1,3 +1,7 @@
+> **Retired (2026-12-04).** The home host now runs uCore with rootless Podman and is deployed by
+> `scripts/deploy-home.sh`: [RUNBOOK.md, "Home server on uCore"](../RUNBOOK.md#home-server-on-ucore).
+> This guide describes the earlier Ubuntu, Ansible and Docker reinstall.
+
 # Deploying Home: a clean-slate reinstall
 
 One ordered path from a blank machine to everything live on the **home server**, which runs

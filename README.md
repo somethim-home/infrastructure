@@ -2,9 +2,12 @@
 
 Ansible playbooks, Docker Compose stacks and shell scripts that run one person's two servers:
 
-- **home**, an Ubuntu PC on a home LAN that runs, over Tailscale only, the owner's own apps (Home
-  with its files, films, books and AI chat, file storage, a status dashboard, local LLMs) and
-  nothing else. Nothing on it listens on the internet.
+- **home**, a PC on a home LAN running uCore (Fedora CoreOS, immutable) that runs, over Tailscale
+  only, the owner's Home server (sign-in, Cinema, Library) and its PostgreSQL and Valkey as
+  rootless Podman Quadlet units, deployed by `scripts/deploy-home.sh` (no Ansible, no Python on
+  the host; [RUNBOOK.md, "Home server on uCore"](RUNBOOK.md#home-server-on-ucore)). Nothing on it
+  listens on the internet. The Ubuntu/Docker description of the home host in the rest of this
+  repository (sections marked "retired" in the RUNBOOK) is what ran before.
 - **hetzner**, a small Hetzner Cloud server (CAX, Arm64) that runs the public portfolio and its
   PostgreSQL behind Traefik, which only Cloudflare can reach (Full (strict) TLS with an Origin CA
   certificate and Authenticated Origin Pulls). Its media is in Cloudflare R2.
@@ -291,6 +294,8 @@ and host keys are checked everywhere.
 ## Layout
 
 ```
+hosts/home/           the home host (uCore): quadlet/ units, systemd/ timer, home.env.example, secrets/ (gitignored)
+scripts/deploy-home.sh deploys hosts/home to core@home over ssh: secrets, units, restart what changed, health, tailscale serve
 production.yml         facts about both hosts: infra_hosts (tailnet names, stacks), Ubuntu release, Docker major, domains, image repos, Cloudflare's ranges
 provision.yml          one host (-e infra_host=home|hetzner): owner's laptop, over the LAN or public address once, then over Tailscale
 release.yml            renders one host's release bundle on the runner; build-bundle.sh --host packs it

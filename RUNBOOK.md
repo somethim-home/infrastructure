@@ -25,6 +25,7 @@ for the account the Ubuntu installer creates; use yours.
 
 | Section | Where you are |
 | --- | --- |
+| [Home server on uCore](#home-server-on-ucore) | the home host: first boot, then `scripts/deploy-home.sh` |
 | [1. What you need](#1-what-you-need) | anywhere |
 | [2. BIOS](#2-bios) | at the server, keyboard and monitor |
 | [3. Install Ubuntu Server](#3-install-ubuntu-server) | at the server |
@@ -50,6 +51,112 @@ in the order a reinstall needs them.
 
 Tailscale (4) comes before the first provision (5) because that run joins the server to the
 tailnet and asks for the auth key made in 4.
+
+## Home server on uCore
+
+**Owner action.** The home host runs **uCore** (`ghcr.io/ublue-os/ucore:stable-nvidia`: Fedora
+CoreOS, immutable, systemd, rootless Podman, Tailscale and the NVIDIA driver and container toolkit
+included) and one unprivileged user, `core`. Everything below replaces the Ubuntu, Ansible and
+Docker parts of sections 2 to 5, 8, 9, 12 and 14 for the home host (they describe what ran before);
+`provision.yml` now refuses `infra_host=home`. The hetzner host (section 15) is unchanged.
+
+What runs, all as `core`'s rootless Quadlet units (`hosts/home/quadlet/`):
+
+| Unit | What | Reachable from |
+| --- | --- | --- |
+| `home-server` | Home (sign-in, Cinema, Library); GPU through CDI; the backend for Medley | `127.0.0.1:8080`, and the tailnet through `tailscale serve` |
+| `postgres` | PostgreSQL 18.6 (digest-pinned), volume `postgres-data` | the internal `backend` network only |
+| `valkey` | Valkey 9.0 (digest-pinned), append-only file in `valkey-data` | the internal `backend` network only |
+| `postgres-backup` + timer | `pg_dump` at 03:15 into `/var/srv/media/backups/postgres`, kept 14 days | the `backend` network |
+
+`home-server` gets `DATABASE_URL` and `VALKEY_URL` (with their passwords) as podman secrets in its
+environment. **The app does not use them yet**; they are wired so the move to Postgres and Valkey
+needs no change here. The image reference is one line, `Image=` in `home-server.container`
+(change it when the image is built from `somethim/medley`).
+
+### Install, once
+
+From the prepared USB (the ignition config makes user `core` with your SSH key, hostname `home`,
+linger, and mounts the media disk, ext4 UUID `f99f003b-8e49-477e-8f1b-1026dbabda3b`, read-write at
+`/var/srv/media`; the installer is pointed at the SSD and never formats that disk). Then, on the
+host (`ssh core@home`):
+
+```bash
+sudo tailscale up --hostname=home          # opens a login URL; add --ssh if you want Tailscale SSH
+sudo tailscale set --operator=$USER        # so the deploy can run `tailscale serve` without sudo
+# In the Tailscale admin console: DNS -> enable MagicDNS and HTTPS certificates (once per tailnet).
+
+# The GPU for containers. uCore may already ship it; check first:
+nvidia-ctk cdi list                        # must list nvidia.com/gpu=all
+sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml   # only if the list was empty
+                                           # (rerun it after a driver update / reboot into a new image)
+
+# The image is private: one login for ghcr.io (a classic token with read:packages).
+podman login ghcr.io
+
+# The media folders: the user must own what Home writes (films it adds, the books library, the dumps).
+sudo mkdir -p /var/srv/media/{movies,shows,home-books,backups/postgres}
+sudo chown -R $USER: /var/srv/media/movies /var/srv/media/home-books /var/srv/media/backups
+```
+
+SELinux stays on. The media disk carries no container labels and a library is too big to relabel, so
+`home-server` and the dump job run with `SecurityLabelDisable=true` (the root is still read-only,
+capabilities dropped, no new privileges); `postgres` and `valkey` keep their labels. `home-server`
+runs in the user namespace `keep-id:uid=65532`, so the container's 65532 *is* `core`: the folders
+`core` owns are writable, and nothing is `chmod 777`. The series folder is mounted read-only.
+
+### Deploy, from your laptop
+
+```bash
+cp hosts/home/home.env.example hosts/home/home.env     # set the owner address, HOME_PUBLIC_ORIGIN (https://home.<tailnet>.ts.net), mail
+./scripts/deploy-home.sh --init-secrets                # makes secret-key, data-key, postgres-password, valkey-password
+printf %s 'the Resend API key' > hosts/home/secrets/smtp-password     # yours to supply (optional: secrets/tmdb-read-token)
+./scripts/deploy-home.sh --check                       # local validation, touches nothing
+./scripts/deploy-home.sh                               # the deploy
+```
+
+`hosts/home/home.env` and `hosts/home/secrets/*` are gitignored. Back the secret files up (1Password):
+**`data-key` seals every enrolled second factor; a new one locks everyone out.** The script never
+replaces `home-data-key` or `home-secret-key` that already exist with different content unless
+you pass `--force-keys`.
+
+It runs over `ssh core@home` (`HOME_SSH` changes the target) and is safe to repeat: it checks the
+host (linger, podman, the CDI spec, the media folders), creates a podman secret only when its value
+changed (values travel on ssh's stdin, never in a command line or a log), copies the units to
+`~/.config/containers/systemd/`, runs `systemctl --user daemon-reload`, **restarts only when
+something changed** (otherwise `start`, a no-op), enables the backup timer and the
+`podman-auto-update.timer` (which pulls a newer `home-server:latest` daily and rolls back an unhealthy
+one), waits for `/healthz`, `pg_isready` and Valkey's health check, and runs the HTTPS step:
+
+```bash
+tailscale serve --bg --https=443 http://127.0.0.1:8080     # on the host; the script does it
+```
+
+That gives `https://home.<tailnet>.ts.net` with the tailnet certificate and no extra container.
+Traefik and Let's Encrypt are gone: the old `home.arbikullakshi.com` name needed a public DNS
+record, a Cloudflare token and a container; the tailnet name needs none. **Passkeys are bound to the
+host name**, so a new name means new passkeys on a fresh install anyway.
+
+### Check it
+
+```bash
+ssh core@home 'systemctl --user status home-server postgres valkey; systemctl --user list-timers postgres-backup.timer'
+ssh core@home 'curl -fsS http://127.0.0.1:8080/healthz; podman exec postgres pg_isready -U home -d home; podman healthcheck run valkey'
+ssh core@home 'tailscale serve status'
+curl -fsS https://home.<tailnet>.ts.net/healthz            # from any tailnet device
+ssh core@home 'systemctl --user start postgres-backup.service; ls /var/srv/media/backups/postgres'
+ssh core@home 'journalctl --user -u home-server -n 50'     # and -u postgres, -u valkey
+```
+
+Owner recovery: `ssh core@home podman exec home-server /home-server reset-owner`.
+
+### Left out, on purpose
+
+- Power control from Home, the status card (Beszel), Garage/SFTPGo, the AI chat, quiet-hours GPU and
+  CPU power limits, the host firewall and encrypted-DNS settings of the Ubuntu setup: none is in the
+  new app or the new image; uCore's own firewall is nftables defaults and nothing listens but SSH.
+- Backups of `home-data` and `postgres-data` volumes beyond the nightly dump: `podman volume export
+  home-data` by hand. The dump lands on the media disk, which is **not** a second disk.
 
 ## 1. What you need
 
