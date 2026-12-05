@@ -34,9 +34,9 @@ Volume=%h/Media/Movies:/media/films
 Volume=%h/Media/Shows:/media/series:ro
 Volume=%h/Media/Books:/shelf:ro
 Volume=%h/.local/share/home-server/books:/books
-# Photos and Files (view only), read in place from the backup disk; uploads go to folders of their own.
-Volume=/run/media/somethim/backup/Archive/Photos/All:/photos:ro
-Volume=/run/media/somethim/backup/Archive/Drive:/drive:ro
+# Photos and Files (view only), read from a copy of the backup disk's Archive (so the disk can stay unplugged); uploads go to folders of their own.
+Volume=%h/.local/share/home-server/archive/Photos/All:/photos:ro
+Volume=%h/.local/share/home-server/archive/Drive:/drive:ro
 Volume=%h/.local/share/home-server/photo-uploads:/photo-uploads
 Volume=%h/.local/share/home-server/file-uploads:/file-uploads
 Environment=HOME_PHOTOS_ROOT=/photos
