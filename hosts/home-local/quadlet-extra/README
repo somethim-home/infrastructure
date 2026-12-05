@@ -1,0 +1,3 @@
+Room for more local units (the cliamp music container is next). Anything here named
+home-local-<thing>.container (or .volume, .network) is installed beside the others by
+scripts/deploy-home-local.sh. Keep the home-local- prefix so nothing can collide.

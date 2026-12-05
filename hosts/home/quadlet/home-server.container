@@ -29,6 +29,8 @@ DropCapability=ALL
 NoNewPrivileges=true
 Memory=1536m
 Tmpfs=/tmp
+# So the secrets can be mounted on the read-only root (the image has no /run).
+Tmpfs=/run/secrets
 # The media disk is shared and carries no container labels; relabelling a whole library is slow
 # and changes it. SELinux separation is off for this one container; every other fence stays.
 SecurityLabelDisable=true

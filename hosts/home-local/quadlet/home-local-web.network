@@ -1,0 +1,3 @@
+# home-server's network with a route out (TMDB, Open Library, Gutenberg). Same as hosts/home's home.network.
+[Network]
+NetworkName=home-local-web

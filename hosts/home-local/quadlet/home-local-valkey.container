@@ -1,0 +1,33 @@
+# LOCAL TEST COPY of hosts/home/quadlet/valkey.container: only names and the missing [Install] differ.
+# Persistent: append-only file plus snapshots in its own volume. The password is a podman secret.
+[Unit]
+Description=Valkey (Home backend)
+Wants=network-online.target
+After=network-online.target
+
+[Container]
+ContainerName=home-local-valkey
+Image=docker.io/valkey/valkey:9.0-alpine@sha256:139d21c97b1a956e42e29b1e4ede4752a6ff52d1a0db9ef0ff4954a570f23976
+Network=home-local-backend.network
+User=999:999
+ReadOnly=true
+DropCapability=ALL
+NoNewPrivileges=true
+Tmpfs=/tmp
+# So the secret can be mounted on a read-only root.
+Tmpfs=/run/secrets
+Volume=home-local-valkey-data.volume:/data
+Secret=home-local-valkey-password,type=mount,target=/run/secrets/valkey_password,uid=999,gid=999,mode=0400
+# The password is read from the secret file by the shell and handed to valkey-server.
+Exec=sh -c 'exec valkey-server --dir /data --appendonly yes --save "300 10" --requirepass "$(cat /run/secrets/valkey_password)"'
+HealthCmd=["sh", "-c", "valkey-cli --no-auth-warning -a \"$(cat /run/secrets/valkey_password)\" ping | grep -q PONG"]
+HealthInterval=15s
+HealthTimeout=5s
+HealthStartPeriod=10s
+HealthRetries=5
+Notify=healthy
+
+[Service]
+Restart=always
+RestartSec=5
+

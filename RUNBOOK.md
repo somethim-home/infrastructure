@@ -26,6 +26,7 @@ for the account the Ubuntu installer creates; use yours.
 | Section | Where you are |
 | --- | --- |
 | [Home server on uCore](#home-server-on-ucore) | the home host: first boot, then `scripts/deploy-home.sh` |
+| [Testing on the laptop](#testing-on-the-laptop) | the laptop, until the home host is reinstalled |
 | [1. What you need](#1-what-you-need) | anywhere |
 | [2. BIOS](#2-bios) | at the server, keyboard and monitor |
 | [3. Install Ubuntu Server](#3-install-ubuntu-server) | at the server |
@@ -149,6 +150,41 @@ ssh core@home 'journalctl --user -u home-server -n 50'     # and -u postgres, -u
 ```
 
 Owner recovery: `ssh core@home podman exec home-server /home-server reset-owner`.
+
+### Testing on the laptop
+
+Until the real server is reinstalled, the laptop runs the same stack as rootless Podman Quadlet
+units: `hosts/home-local/` is the copy of `hosts/home/` (postgres 18, valkey 9, home-server, the
+two networks, the volumes), differing only where it must: the image is built locally from the
+medley repo (`localhost/home-server:dev`, `~/Projects/apps/medley-local-server`, through the heavy
+lock, 6 jobs), no GPU (`HOME_MEDIA_HWACCEL=cpu`), the media folders are `~/Media/Movies`
+(written), `~/Media/Shows` (read only) and `~/Media/Books` (the shelf, `/shelf`, read only), no
+mail (`HOME_MAILER=log`), no auto-update and no backup timer. Everything is named `home-local-*`
+(units, containers, volumes, networks, podman secrets) so nothing collides with the server's names.
+The move later is a redeploy: `scripts/deploy-home.sh` on the real host.
+
+- **Address:** `http://localhost:18080` (8080 is Steam's; WebAuthn refuses an IP as the origin, so the name, not 127.0.0.1, is the address). Published on 127.0.0.1 only.
+- **Install / update:** `scripts/deploy-home.sh --local` (same as `scripts/deploy-home-local.sh`).
+  It makes the missing podman secrets (generated, never printed), writes `~/.config/home-local/home.env`
+  (set `HOME_LOCAL_OWNER_EMAIL` for the first deploy), installs the units into
+  `~/.config/containers/systemd/`, starts them and waits for `/healthz`. `--build` rebuilds the image.
+- **Stop / start:** `scripts/deploy-home.sh --local --stop` and `--start`. The units have no
+  `[Install]`: nothing starts at login, so a reboot leaves it stopped.
+- **Remove:** `--remove` deletes the units and keeps the data; `--remove --purge` also deletes the
+  volumes, networks and secrets (all local data, the owner too).
+- **Logs:** `journalctl --user -u home-local-server` (with `HOME_MAILER=log` the setup and sign-in
+  mails are in it); `systemctl --user status home-local-postgres home-local-valkey home-local-server`.
+- **Owner:** the only account. Its password and authenticator key are in
+  `~/.local/share/home-server/` (mode 600; `local-owner-password.txt`, `local-owner-totp.txt`).
+- **Import Medley's database:** copy `~/.local/share/desk/desk.db` (read only, never import from the
+  live file) and run `home-import-desk` with `DATABASE_URL` and `VALKEY_URL` reaching the containers
+  from inside the rootless network namespace (`podman unshare --rootless-netns`; the services are on
+  an internal network and publish nothing). `scripts/home-local-import.sh` does exactly that.
+- **cliamp (music):** the container is added later as `hosts/home-local/quadlet-extra/home-local-cliamp.container`
+  (that directory is installed with the other units; keep the `home-local-` prefix).
+- **Not like the server:** `HOME_BOOKS_SHELF=/shelf` is set here and is not in `hosts/home/home.env.example`
+  (the server unit has no shelf mount yet); the laptop has no Tailscale, so passkeys and the
+  public origin are `http://localhost:18080` only.
 
 ### Left out, on purpose
 

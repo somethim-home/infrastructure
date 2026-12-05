@@ -1,0 +1,4 @@
+# Internal network of the laptop's backend: postgres and valkey live only here. Same as hosts/home, own name.
+[Network]
+NetworkName=home-local-backend
+Internal=true

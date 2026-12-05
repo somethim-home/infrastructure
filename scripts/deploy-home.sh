@@ -6,12 +6,16 @@
 #
 #   scripts/deploy-home.sh              deploy
 #   scripts/deploy-home.sh --init-secrets   first make the generated secrets that are missing
+#   scripts/deploy-home.sh --local ...  the laptop instead of the host (deploy-home-local.sh, RUNBOOK "Testing on the laptop")
 #   scripts/deploy-home.sh --check      validate hosts/home/ locally, touch nothing
 #   scripts/deploy-home.sh --force-keys allow replacing home-data-key / home-secret-key (data loss)
 #
 # HOME_SSH (default core@home) names the host. RUNBOOK.md, "Home server on uCore".
 # shellcheck disable=SC2029,SC2016
 set -euo pipefail
+
+# The laptop as the server: deploy-home.sh --local [options] is deploy-home-local.sh.
+if [ "${1:-}" = --local ]; then shift; exec "$(dirname "$0")/deploy-home-local.sh" "$@"; fi
 
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(dirname "$here")"

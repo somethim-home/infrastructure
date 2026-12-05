@@ -1,0 +1,57 @@
+# LOCAL TEST COPY of hosts/home/quadlet/home-server.container (RUNBOOK.md, "Testing on the laptop").
+# Differs from the server only where it must: the image is built locally, no GPU (software
+# transcode), the media folders are the laptop's ~/Media, published on 127.0.0.1:18080 (8080 is
+# taken), local names, no auto-update, not started at login (no [Install]).
+[Unit]
+Description=Home server (laptop test)
+Wants=home-local-postgres.service home-local-valkey.service
+After=home-local-postgres.service home-local-valkey.service
+
+[Container]
+ContainerName=home-local-server
+# Built from the medley repo by scripts/deploy-home.sh --local (podman build, through the heavy lock).
+Image=localhost/home-server:dev
+Pull=never
+Network=home-local-web.network
+Network=home-local-backend.network
+PublishPort=127.0.0.1:18080:8080
+
+UserNS=keep-id:uid=65532,gid=65532
+User=65532:65532
+ReadOnly=true
+DropCapability=ALL
+NoNewPrivileges=true
+Memory=1536m
+Tmpfs=/tmp
+# So the secrets can be mounted on the read-only root (the image has no /run).
+Tmpfs=/run/secrets
+SecurityLabelDisable=true
+
+Volume=home-local-data.volume:/data
+# As on the server: films written, series read only. Books: the laptop's own folder is the shelf
+# (read in place, read only); Library (HOME_BOOKS_LIBRARY) keeps its files in a folder of its own.
+Volume=%h/Media/Movies:/media/films
+Volume=%h/Media/Shows:/media/series:ro
+Volume=%h/Media/Books:/shelf:ro
+Volume=%h/.local/share/home-server/books:/books
+
+Secret=home-local-secret-key,type=mount,target=/run/secrets/secret.key,uid=65532,gid=65532,mode=0400
+Secret=home-local-data-key,type=mount,target=/run/secrets/data.key,uid=65532,gid=65532,mode=0400
+Environment=HOME_SECRET_KEY_FILE=/run/secrets/secret.key
+Environment=HOME_DATA_KEY_FILE=/run/secrets/data.key
+Secret=home-local-database-url,type=env,target=DATABASE_URL
+Secret=home-local-valkey-url,type=env,target=VALKEY_URL
+EnvironmentFile=%h/.config/home-local/home.env
+
+HealthCmd=["/home-server", "healthcheck"]
+HealthInterval=30s
+HealthTimeout=5s
+HealthStartPeriod=10s
+HealthRetries=3
+HealthOnFailure=kill
+Notify=healthy
+
+[Service]
+Restart=on-failure
+RestartSec=5
+TimeoutStartSec=300
