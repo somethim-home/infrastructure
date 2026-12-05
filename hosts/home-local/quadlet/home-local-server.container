@@ -34,6 +34,15 @@ Volume=%h/Media/Movies:/media/films
 Volume=%h/Media/Shows:/media/series:ro
 Volume=%h/Media/Books:/shelf:ro
 Volume=%h/.local/share/home-server/books:/books
+# Photos and Files (view only), read in place from the backup disk; uploads go to folders of their own.
+Volume=/run/media/somethim/backup/Archive/Photos/All:/photos:ro
+Volume=/run/media/somethim/backup/Archive/Drive:/drive:ro
+Volume=%h/.local/share/home-server/photo-uploads:/photo-uploads
+Volume=%h/.local/share/home-server/file-uploads:/file-uploads
+Environment=HOME_PHOTOS_ROOT=/photos
+Environment=HOME_PHOTOS_UPLOADS=/photo-uploads
+Environment=HOME_FILES_ROOT=/drive
+Environment=HOME_FILES_UPLOADS=/file-uploads
 
 Secret=home-local-secret-key,type=mount,target=/run/secrets/secret.key,uid=65532,gid=65532,mode=0400
 Secret=home-local-data-key,type=mount,target=/run/secrets/data.key,uid=65532,gid=65532,mode=0400

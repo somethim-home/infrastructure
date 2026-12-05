@@ -43,6 +43,16 @@ Volume=/var/srv/media/shows:/media/series:ro
 Volume=/var/srv/media/home-books:/books
 # The Calibre library copied from the backup disk, read in place (Medley's Books shelf).
 Volume=/var/srv/media/books:/shelf:ro
+# Photos and Files (view only): the archive's Photos/All and Drive, read in place and read only;
+# uploads from Medley go to folders of their own, never into the archive.
+Volume=/var/srv/media/archive/Photos/All:/photos:ro
+Volume=/var/srv/media/archive/Drive:/drive:ro
+Volume=/var/srv/media/photos:/photo-uploads
+Volume=/var/srv/media/files:/file-uploads
+Environment=HOME_PHOTOS_ROOT=/photos
+Environment=HOME_PHOTOS_UPLOADS=/photo-uploads
+Environment=HOME_FILES_ROOT=/drive
+Environment=HOME_FILES_UPLOADS=/file-uploads
 
 # NVENC through the CDI spec of the NVIDIA Container Toolkit (nvidia.com/gpu=all).
 AddDevice=nvidia.com/gpu=all
