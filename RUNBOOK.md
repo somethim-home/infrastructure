@@ -182,9 +182,8 @@ The move later is a redeploy: `scripts/deploy-home.sh` on the real host.
   an internal network and publish nothing). `scripts/home-local-import.sh` does exactly that.
 - **cliamp (music):** the container is added later as `hosts/home-local/quadlet-extra/home-local-cliamp.container`
   (that directory is installed with the other units; keep the `home-local-` prefix).
-- **Not like the server:** `HOME_BOOKS_SHELF=/shelf` is set here and is not in `hosts/home/home.env.example`
-  (the server unit has no shelf mount yet); the laptop has no Tailscale, so passkeys and the
-  public origin are `http://localhost:18080` only.
+- **Not like the server:** the laptop has no Tailscale, so passkeys and the public origin are
+  `http://localhost:18080` only. The shelf is `~/Media/Books` here and `/var/srv/media/books` on the server.
 
 ### Left out, on purpose
 

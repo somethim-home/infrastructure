@@ -41,6 +41,8 @@ Volume=home-data.volume:/data
 Volume=/var/srv/media/movies:/media/films
 Volume=/var/srv/media/shows:/media/series:ro
 Volume=/var/srv/media/home-books:/books
+# The Calibre library copied from the backup disk, read in place (Medley's Books shelf).
+Volume=/var/srv/media/books:/shelf:ro
 
 # NVENC through the CDI spec of the NVIDIA Container Toolkit (nvidia.com/gpu=all).
 AddDevice=nvidia.com/gpu=all
