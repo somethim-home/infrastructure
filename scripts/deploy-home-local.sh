@@ -8,8 +8,8 @@
 #   deploy-home-local.sh --stop | --start             stop / start the three services
 #   deploy-home-local.sh --remove [--purge]           stop and remove units (--purge: also volumes and secrets = ALL DATA)
 #
-# MEDLEY_REPO (default ~/Projects/apps/medley-local-server) is built into localhost/home-server:dev
-# through the shared heavy lock with 6 jobs. HOME_LOCAL_OWNER_EMAIL sets the owner (first deploy).
+# MEDLEY_REPO (default ~/Projects/apps/medley) is built into localhost/home-server:dev
+# through `heavy` (heavy.slice) with 6 jobs. HOME_LOCAL_OWNER_EMAIL sets the owner (first deploy).
 # Secrets are generated into podman secrets and never printed. Needs no sudo.
 set -euo pipefail
 
@@ -17,7 +17,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 src="$(dirname "$here")/hosts/home-local"
 units="$HOME/.config/containers/systemd"
 conf="$HOME/.config/home-local"
-repo="${MEDLEY_REPO:-$HOME/Projects/apps/medley-local-server}"
+repo="${MEDLEY_REPO:-$HOME/Projects/apps/medley}"
 port=18080
 image=localhost/home-server:dev
 services=(home-local-postgres home-local-valkey home-local-server)
@@ -80,12 +80,12 @@ for s in "${secrets[@]}"; do podman secret exists "$s" || die "secret $s is miss
 if [ "$build" = 1 ] || ! podman image exists "$image"; then
   [ -f "$repo/deploy/home-server.Containerfile" ] || die "MEDLEY_REPO=$repo has no deploy/home-server.Containerfile"
   log "building $image from $repo (long the first time)"
-  (cd "$repo" && flock /tmp/claude-1000/heavy.lock nice -n 10 podman build --format docker \
+  (cd "$repo" && heavy podman build --format docker \
     -f deploy/home-server.Containerfile --build-arg CARGO_BUILD_JOBS=6 -t "$image" .)
 fi
 
 # ---- folders, settings, units ----
-mkdir -p "$HOME/Media/Movies" "$HOME/Media/Shows" "$HOME/Media/Books" "$HOME/.local/share/home-server/books" "$units" "$conf"
+mkdir -p "$HOME/Media/Movies" "$HOME/Media/Shows" "$HOME/Media/Books" "$HOME/.local/share/home-server/books" "$HOME/.local/share/home-server/photo-uploads" "$HOME/.local/share/home-server/file-uploads" "$units" "$conf"
 chmod 700 "$conf"
 if [ ! -f "$conf/home.env" ]; then
   umask 077
