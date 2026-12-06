@@ -22,9 +22,10 @@ Network=home.network
 Network=backend.network
 Network=llama.network
 
-# The container's 65532 is the host user (core), so the media folders it writes belong to core
-# and need no group or ACL. Uncomment nothing else: the root is read-only, no capabilities.
-UserNS=keep-id:uid=65532,gid=65532
+# The default rootless user namespace, as llama-server: Podman 6 on uCore cannot give the GPU's CDI mounts
+# to a keep-id namespace (crun: mount_setattr ... Operation not permitted). So the container's 65532 is one
+# of core's sub-UIDs, and the deploy gives it the folders it writes (podman unshare chown). The root is
+# read-only, with no capabilities.
 User=65532:65532
 ReadOnly=true
 DropCapability=ALL

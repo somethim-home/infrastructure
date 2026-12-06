@@ -210,8 +210,11 @@ SELinux stays on. The media disk has no container labels, and a library is too b
 no capabilities and no new privileges. `postgres` and `valkey` keep their labels.
 
 `home-server` runs in
-the user namespace `keep-id:uid=65532`, so the container's user 65532 *is* `core`. Thus `home-server` can
-write the folders that `core` owns, and no folder needs `chmod 777`. The series folder is read-only.
+the default user namespace of `core`, as `llama-server` does. Podman 6 on uCore cannot give the GPU to a
+`keep-id` namespace. So the user 65532 of the container is a sub-UID of `core`. The deploy gives it the
+folders that it writes: `movies`, `home-books`, `photos` and `files` (`podman unshare chown`). No folder
+needs `chmod 777`. The series folder is read-only. To change a file in these folders as `core`, use
+`podman unshare`.
 
 ### Deploy, from your laptop
 

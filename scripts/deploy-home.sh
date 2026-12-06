@@ -195,8 +195,14 @@ for d in movies shows; do
 done
 # .beszel: an empty folder of the media disk, so the monitor agent sees the disk's size and nothing on it.
 remote 'mkdir -p /var/srv/media/home-books /var/srv/media/backups/postgres /var/srv/media/.beszel'
-remote 'test -w /var/srv/media/movies && test -w /var/srv/media/home-books && test -w /var/srv/media/backups/postgres' ||
-  log "WARNING: the user cannot write /var/srv/media/movies, home-books or backups/postgres; sudo chown -R \$USER ... (Cinema uploads and the dumps need it)"
+# home-server runs as its user (app_uid) in core's default user namespace: it owns the folders it writes
+# (Cinema's uploads, the books, the photo and file uploads). Only the folders: what it writes in them is its own.
+app_uid=65532
+app_writes=(/var/srv/media/movies /var/srv/media/home-books /var/srv/media/photos /var/srv/media/files)
+remote "mkdir -p ${app_writes[*]} && podman unshare chown $app_uid:$app_uid ${app_writes[*]}" ||
+  log "WARNING: cannot give ${app_writes[*]} to home-server's user (a folder owned by root? sudo chown core: it first)"
+remote 'test -w /var/srv/media/backups/postgres' ||
+  log "WARNING: the user cannot write /var/srv/media/backups/postgres; sudo chown -R \$USER ... (the dumps need it)"
 
 changed=0
 state="$(remote 'cat ~/.config/home/deployed.state 2>/dev/null || true')"
