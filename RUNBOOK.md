@@ -194,8 +194,15 @@ nvidia-ctk cdi list                        # must list nvidia.com/gpu=all
 sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml   # only if the list was empty
                                            # (rerun it after a driver update / reboot into a new image)
 
-# The image is private: one login for ghcr.io (a classic token with read:packages).
-podman login ghcr.io
+# The image is private: one login for ghcr.io (a classic token with read:packages). The file must be
+# the persistent one: the default is under /run and goes at reboot.
+podman login ghcr.io --authfile ~/.config/containers/auth.json
+
+# The firewall: uCore's firewalld allows only ssh and cockpit. Traefik listens on the tailnet address,
+# so open https on the tailnet interface only (the LAN stays closed).
+sudo firewall-cmd --permanent --new-zone=tailnet
+sudo firewall-cmd --permanent --zone=tailnet --add-interface=tailscale0 --add-service=https --add-service=ssh
+sudo firewall-cmd --reload
 
 # The media folders: the user must own what Home writes (films it adds, the books library, the dumps).
 sudo mkdir -p /var/srv/media/{movies,shows,home-books,photo-uploads,files,archive/Photos/All,archive/Drive,backups/postgres}
@@ -537,8 +544,8 @@ WebRTC addresses of its users.
 
 - Some parts of the Ubuntu setup are not in the new app or the new image.
 - These parts are power control from Home, Garage/SFTPGo and the AI chat.
-- Also not there: quiet-hours GPU and CPU power limits, the host firewall and the encrypted-DNS settings.
-- uCore keeps its own nftables firewall defaults.
+- Also not there: quiet-hours GPU and CPU power limits and the encrypted-DNS settings.
+- uCore keeps its firewalld defaults, plus the `tailnet` zone (https and ssh on `tailscale0`, as above).
 - Only SSH and Traefik listen. Traefik listens on the tailnet address only.
 - The nightly dump is the only backup of `home-data` and `postgres-data`.
 - For more, run `podman volume export home-data` by hand.
