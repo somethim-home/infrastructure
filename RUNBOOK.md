@@ -26,6 +26,7 @@ for the account the Ubuntu installer creates; use yours.
 | Section | Where you are |
 | --- | --- |
 | [Home server on uCore](#home-server-on-ucore) | the home host: first boot, then `scripts/deploy-home.sh` |
+| [The entry point](#the-entry-point) | Traefik, the names, the DNS records and the Cloudflare token |
 | [Testing on the laptop](#testing-on-the-laptop) | the laptop, until the home host is reinstalled |
 | [Password vault](#password-vault) | the home server (a test copy on the laptop), your devices |
 | [1. What you need](#1-what-you-need) | anywhere |
@@ -56,39 +57,116 @@ tailnet and asks for the auth key made in 4.
 
 ## Home server on uCore
 
-**Owner action.** The home host runs **uCore** (`ghcr.io/ublue-os/ucore:stable-nvidia`: Fedora
-CoreOS, immutable, systemd, rootless Podman, Tailscale and the NVIDIA driver and container toolkit
-included) and one unprivileged user, `core`. Everything below replaces the Ubuntu, Ansible and
-Docker parts of sections 2 to 5, 8, 9, 12 and 14 for the home host (they describe what ran before);
-`provision.yml` now refuses `infra_host=home`. The hetzner host (section 15) is unchanged.
+**Owner action.** The home host runs **uCore** (`ghcr.io/ublue-os/ucore:stable-nvidia`). uCore is Fedora
+CoreOS with systemd, rootless Podman, Tailscale and the NVIDIA driver and container toolkit. The disk image
+is immutable. One unprivileged user, `core`, runs everything.
 
-What runs, all as `core`'s rootless Quadlet units (`hosts/home/quadlet/`):
+This replaces the Ubuntu, Ansible and Docker
+parts of sections 2 to 5, 8, 9, 12 and 14 for the home host. Those sections tell what ran before.
+`provision.yml` refuses `infra_host=home`. The hetzner host (section 15) does not change.
+
+All units are rootless Quadlet units of `core` (`hosts/home/quadlet/`):
 
 | Unit | What | Reachable from |
 | --- | --- | --- |
-| `home-server` | Home (sign-in, Cinema, Library); GPU through CDI; the backend for Medley | `127.0.0.1:8080`, and the tailnet through `tailscale serve` |
+| `traefik` | the one entry point (Traefik 3.7, digest-pinned), certificates in volume `traefik-acme` | HTTPS on port 443 of the tailnet address only |
+| `home-server` | Home (sign-in, Cinema, Library); GPU through CDI; the backend for Medley | `traefik` only, as `https://home.<domain>` (internal `edge` network) |
+| `vaultwarden` | the password vault (Vaultwarden 1.37.5, digest-pinned), volume `vaultwarden-data` | `traefik` only, as `https://vault.<domain>` (internal `edge` network) |
 | `postgres` | PostgreSQL 18.6 (digest-pinned), volume `postgres-data` | the internal `backend` network only |
 | `valkey` | Valkey 9.0 (digest-pinned), append-only file in `valkey-data` | the internal `backend` network only |
 | `postgres-backup` + timer | `pg_dump` at 03:15 into `/var/srv/media/backups/postgres`, kept 14 days | the `backend` network |
-| `vaultwarden` | the password vault (Vaultwarden 1.37.5, digest-pinned), volume `vaultwarden-data` | `127.0.0.1:8222`, and the tailnet on port 8443 through `tailscale serve` |
 | `vaultwarden-backup` + timer | the vault (SQLite snapshot, keys, attachments) at 03:30 into `/var/srv/media/backups/vaultwarden`, kept 14 days | the host |
 
-`home-server` gets `DATABASE_URL` and `VALKEY_URL` (with their passwords) as podman secrets in its
-environment. **The app does not use them yet**; they are wired so the move to Postgres and Valkey
-needs no change here. The image reference is one line, `Image=` in `home-server.container`
-(change it when the image is built from `somethim/medley`).
+`home-server` gets `DATABASE_URL` and `VALKEY_URL` as podman secrets in its environment. The two values
+hold the passwords. **The app does not use them yet.** They are there, so the move to Postgres and Valkey
+needs no change here. The image reference is one line, `Image=` in `home-server.container`. Change it
+when the image comes from `somethim/medley`.
+
+### The entry point
+
+Traefik is the only way into the home server. It is the only unit with a published port. The apps
+publish no port. Traefik reaches them on the internal `edge` network. Of the apps, only `home-server` has a route out. This is the same
+design as the work projects: one router in front, internal networks behind it.
+
+**Why Traefik again.** On the Ubuntu host, Traefik and Let's Encrypt served Home (`home-tls`). The first
+uCore setup removed them and used `tailscale serve`, because a tailnet name needs no DNS record, token or
+container. Then each app had its own port on the tailnet name. `tailscale serve` was a second way in,
+outside the containers.
+
+The owner wants one entry point in a container, with every app behind it, as in
+the work projects. Traefik gives that. Tailscale stays the connection: Traefik listens on the tailnet address only.
+
+- **Names.** `https://home.arbikullakshi.com` goes to `home-server`. `https://vault.arbikullakshi.com` goes to `vaultwarden`.
+- **Where the names live.** Each name has one place: `HOME_PUBLIC_ORIGIN` in `hosts/home/home.env`, and `DOMAIN` in `hosts/home/vaultwarden.env`.
+- **Routes.** Traefik reads the two settings from its environment. `hosts/home/traefik/dynamic.yml` makes one route for each name.
+- **Configuration.** Traefik uses its file provider. There is no podman socket, no dashboard, no API and no access log.
+- **Port.** Traefik listens on `<tailnet address>:443`, never on `0.0.0.0`. There is no port 80.
+- **Address.** The deploy reads the address with `tailscale ip -4`. It writes the address into `traefik.container.d/publish.conf`.
+- **Certificates.** Let's Encrypt gives one certificate for each name through the DNS-01 challenge.
+- **Challenge.** Traefik writes the challenge record through Cloudflare's API. Nothing on the internet has to reach the host.
+- **Headers.** Every route gets the `sec` headers: `nosniff`, HSTS, and an empty `Server` and `X-Powered-By`.
+- **TLS.** TLS 1.2 is the minimum. A name with no route gets no certificate (`sniStrict`).
+- **Timeouts.** Traefik has no read or write timeout, so big uploads and long video streams do not stop.
+
+The networks:
+
+| Network | Internal | Who is on it | Why |
+| --- | --- | --- | --- |
+| `edge` | yes | `traefik`, `home-server`, `vaultwarden` | Traefik reaches the apps |
+| `edge-out` | no | `traefik` | Let's Encrypt and Cloudflare's API |
+| `home` | no | `home-server` | mail (Resend), TMDB, Gutenberg |
+| `backend` | yes | `home-server`, `postgres`, `valkey`, `postgres-backup` | the database and the cache |
+
+The vault has no route out. It needs none: it sends no mail, and the HIBP check is off. With no route
+out, it gets no website icons (`DISABLE_ICON_DOWNLOAD=true`). So no other company learns the sites in
+the vault. If you want icons, set `ICON_SERVICE=duckduckgo` in `vaultwarden.container`. Then each app
+gets the icons from DuckDuckGo, and the server stays without a route out.
+
+**Passkeys are bound to the host name.** The new names need new passkeys. The home server is not
+installed yet, so nobody loses a passkey now. Do not change a name after the first sign-in.
+
+**DNS records.** Each name is an A record to the host's tailnet address, with "DNS only" (grey cloud).
+The deploy makes the two records through Cloudflare's API with the same token. It changes a record only
+when the address is different. Off the tailnet, the address goes nowhere, so the records show nothing
+that a person can use. To make a record by hand, use the Cloudflare dashboard:
+
+1. Open **DNS → Records** of `arbikullakshi.com`.
+2. Add an A record, name `home`, with the tailnet address of the host as the content.
+3. Set the proxy status to **DNS only**.
+4. Do steps 2 and 3 again for the name `vault`.
+
+**The Cloudflare token.** Traefik and the deploy use one API token. It can only edit the DNS of
+`arbikullakshi.com`. The token from [The links page](#the-links-page) has the same scope, so you can use
+it again. To make a new one:
+
+1. In the Cloudflare dashboard, open **My Profile → API Tokens → Create Token**.
+2. Select the template **Edit zone DNS**.
+3. Add the permission **Zone · Zone · Read**.
+4. Set **Zone Resources** to **Include · Specific zone · arbikullakshi.com**.
+5. Create the token.
+6. Keep the token in the password vault.
+7. Write it to `hosts/home/secrets/cloudflare-dns-token` (the command is below).
+
+```bash
+read -rsp 'token: ' tok; echo; umask 077; printf %s "$tok" > hosts/home/secrets/cloudflare-dns-token; unset tok
+```
+
+The deploy puts the token in the podman secret `cloudflare-dns-token`. Traefik reads it as a file
+(`CF_DNS_API_TOKEN_FILE`). The token never goes into a unit, a log or the repository.
 
 ### Install, once
 
-From the prepared USB (the ignition config makes user `core` with your SSH key, hostname `home`,
-linger, and mounts the media disk, ext4 UUID `f99f003b-8e49-477e-8f1b-1026dbabda3b`, read-write at
-`/var/srv/media`; the installer is pointed at the SSD and never formats that disk). Then, on the
-host (`ssh core@home`):
+Start from the prepared USB. Its ignition configuration makes the user `core` with your SSH key, the
+host name `home`, and linger. It mounts the media disk at `/var/srv/media`, read-write (ext4 UUID
+`f99f003b-8e49-477e-8f1b-1026dbabda3b`). The installer writes only to the SSD. It never formats the
+media disk. Then, on the host (`ssh core@home`):
 
 ```bash
 sudo tailscale up --hostname=home          # opens a login URL; add --ssh if you want Tailscale SSH
-sudo tailscale set --operator=$USER        # so the deploy can run `tailscale serve` without sudo
-# In the Tailscale admin console: DNS -> enable MagicDNS and HTTPS certificates (once per tailnet).
+
+# Rootless Podman may bind 443 (Traefik on the tailnet address). Copy the file from this repository first.
+sudo install -m 644 90-unprivileged-ports.conf /etc/sysctl.d/   # hosts/home/sysctl/90-unprivileged-ports.conf
+sudo sysctl --system
 
 # The GPU for containers. uCore may already ship it; check first:
 nvidia-ctk cdi list                        # must list nvidia.com/gpu=all
@@ -103,107 +181,121 @@ sudo mkdir -p /var/srv/media/{movies,shows,home-books,backups/postgres}
 sudo chown -R $USER: /var/srv/media/movies /var/srv/media/home-books /var/srv/media/backups
 ```
 
-SELinux stays on. The media disk carries no container labels and a library is too big to relabel, so
-`home-server` and the dump job run with `SecurityLabelDisable=true` (the root is still read-only,
-capabilities dropped, no new privileges); `postgres` and `valkey` keep their labels. `home-server`
-runs in the user namespace `keep-id:uid=65532`, so the container's 65532 *is* `core`: the folders
-`core` owns are writable, and nothing is `chmod 777`. The series folder is mounted read-only.
+The sysctl file is the only root step for the entry point. You can also put it in the ignition
+configuration before you make the USB. The deploy stops with a message if the host does not allow port 443.
+
+SELinux stays on. The media disk has no container labels, and a library is too big to relabel. So
+`home-server` and the dump job run with `SecurityLabelDisable=true`. Their root is still read-only, with
+no capabilities and no new privileges. `postgres` and `valkey` keep their labels.
+
+`home-server` runs in
+the user namespace `keep-id:uid=65532`, so the container's user 65532 *is* `core`. Thus `home-server` can
+write the folders that `core` owns, and no folder needs `chmod 777`. The series folder is read-only.
 
 ### Deploy, from your laptop
 
 ```bash
-cp hosts/home/home.env.example hosts/home/home.env     # set the owner address, HOME_PUBLIC_ORIGIN (https://home.<tailnet>.ts.net), mail
+cp hosts/home/home.env.example hosts/home/home.env     # set the owner address and mail; HOME_PUBLIC_ORIGIN is Home's name
+cp hosts/home/vaultwarden.env.example hosts/home/vaultwarden.env   # DOMAIN is the vault's name
 ./scripts/deploy-home.sh --init-secrets                # makes secret-key, data-key, postgres-password, valkey-password
 printf %s 'the Resend API key' > hosts/home/secrets/smtp-password     # yours to supply (optional: secrets/tmdb-read-token)
+# hosts/home/secrets/cloudflare-dns-token: yours to supply ("The entry point")
 ./scripts/deploy-home.sh --check                       # local validation, touches nothing
 ./scripts/deploy-home.sh                               # the deploy
 ```
 
-`hosts/home/home.env` and `hosts/home/secrets/*` are gitignored. Back the secret files up (1Password):
-**`data-key` seals every enrolled second factor; a new one locks everyone out.** The script never
-replaces `home-data-key` or `home-secret-key` that already exist with different content unless
-you pass `--force-keys`.
+Git ignores `hosts/home/home.env`, `hosts/home/vaultwarden.env` and `hosts/home/secrets/*`. Keep a copy of
+the secret files in the password vault. **`data-key` seals every enrolled second factor. A new
+`data-key` locks everyone out.** The script does not replace a `home-data-key` or `home-secret-key`
+that is on the host with different content. Only `--force-keys` lets it do that.
 
-It runs over `ssh core@home` (`HOME_SSH` changes the target) and is safe to repeat: it checks the
-host (linger, podman, the CDI spec, the media folders), creates a podman secret only when its value
-changed (values travel on ssh's stdin, never in a command line or a log), copies the units to
-`~/.config/containers/systemd/`, runs `systemctl --user daemon-reload`, **restarts only when
-something changed** (otherwise `start`, a no-op), enables the backup timer and the
-`podman-auto-update.timer` (which pulls a newer `home-server:latest` daily and rolls back an unhealthy
-one), waits for `/healthz`, `pg_isready` and Valkey's health check, and runs the HTTPS step:
+The script runs over `ssh core@home`. `HOME_SSH` changes the target. You can run it again at any time.
+It does these steps:
 
-```bash
-tailscale serve --bg --https=443 http://127.0.0.1:8080     # on the host; the script does it
-```
+1. It checks the host: linger, podman, the CDI spec, the media folders, port 443 and the tailnet address.
+2. It stops if `tailscale serve` is still on. Run `sudo tailscale serve reset` on the host for that case.
+3. It makes a podman secret only when the value changed. Values go on stdin, never on a command line.
+4. It copies the units to `~/.config/containers/systemd/` and Traefik's files to `~/.config/home/traefik/`.
+5. It writes Traefik's published port with the tailnet address of the host.
+6. It runs `systemctl --user daemon-reload`.
+7. It restarts the services only when something changed. Otherwise it runs `start`, which does nothing.
+8. It enables the backup timers and `podman-auto-update.timer`.
+9. It makes or corrects the two DNS records.
+10. It runs the health check of each container.
+11. It opens `/healthz` and `/alive` through Traefik with the real names and a trusted certificate.
 
-That gives `https://home.<tailnet>.ts.net` with the tailnet certificate and no extra container.
-Traefik and Let's Encrypt are gone: the old `home.arbikullakshi.com` name needed a public DNS
-record, a Cloudflare token and a container; the tailnet name needs none. **Passkeys are bound to the
-host name**, so a new name means new passkeys on a fresh install anyway.
+`podman-auto-update.timer` pulls a newer `home-server:latest` each day. It rolls back an image that is
+not healthy. The first certificate can take some minutes. The deploy waits up to 5 minutes for each name.
 
 ### Check it
 
 ```bash
-ssh core@home 'systemctl --user status home-server postgres valkey; systemctl --user list-timers postgres-backup.timer'
-ssh core@home 'curl -fsS http://127.0.0.1:8080/healthz; podman exec postgres pg_isready -U home -d home; podman healthcheck run valkey'
-ssh core@home 'tailscale serve status'
-curl -fsS https://home.<tailnet>.ts.net/healthz            # from any tailnet device
+ssh core@home 'systemctl --user status traefik home-server vaultwarden postgres valkey; systemctl --user list-timers'
+ssh core@home 'podman healthcheck run traefik; podman healthcheck run home-server; podman exec postgres pg_isready -U home -d home'
+ssh core@home "podman ps --format '{{.Names}} {{.Ports}}'"   # only traefik has a port: <tailnet address>:443->8443
+curl -fsS https://home.arbikullakshi.com/healthz           # from any tailnet device
+curl -fsS https://vault.arbikullakshi.com/alive
 ssh core@home 'systemctl --user start postgres-backup.service; ls /var/srv/media/backups/postgres'
-ssh core@home 'journalctl --user -u home-server -n 50'     # and -u postgres, -u valkey
+ssh core@home 'journalctl --user -u traefik -n 50'         # a refused token, a missing route; also -u home-server
 ```
 
 Owner recovery: `ssh core@home podman exec home-server /home-server reset-owner`.
 
 ### Testing on the laptop
 
-Until the real server is reinstalled, the laptop runs the same stack as rootless Podman Quadlet
-units: `hosts/home-local/` is the copy of `hosts/home/` (postgres 18, valkey 9, home-server, the
-two networks, the volumes), differing only where it must: the image is built locally from the
-medley repo (`localhost/home-server:dev`, `~/Projects/apps/medley-local-server`, through the heavy
-lock, 6 jobs), no GPU (`HOME_MEDIA_HWACCEL=cpu`), the media folders are `~/Media/Movies`
-(written), `~/Media/Shows` (read only) and `~/Media/Books` (the shelf, `/shelf`, read only), no
-mail (`HOME_MAILER=log`), no auto-update and no backup timer. Everything is named `home-local-*`
-(units, containers, volumes, networks, podman secrets) so nothing collides with the server's names.
-The move later is a redeploy: `scripts/deploy-home.sh` on the real host.
+The real server is not installed yet. Until then, the laptop runs the same stack as rootless Podman
+Quadlet units. `hosts/home-local/` is the copy of `hosts/home/`. It has postgres 18, valkey 9,
+home-server, the vault, Traefik, the networks and the volumes. It is different only where it must be:
 
-- **Address:** `http://localhost:18080` (8080 is Steam's; WebAuthn refuses an IP as the origin, so the name, not 127.0.0.1, is the address). Published on 127.0.0.1 only.
-- **Install / update:** `scripts/deploy-home.sh --local` (same as `scripts/deploy-home-local.sh`).
-  It makes the missing podman secrets (generated, never printed), writes `~/.config/home-local/home.env`
-  (set `HOME_LOCAL_OWNER_EMAIL` for the first deploy), installs the units into
-  `~/.config/containers/systemd/`, starts them and waits for `/healthz`. `--build` rebuilds the image.
-- **Stop / start:** `scripts/deploy-home.sh --local --stop` and `--start`. The units have no
-  `[Install]`: nothing starts at login, so a reboot leaves it stopped.
-- **Remove:** `--remove` deletes the units and keeps the data; `--remove --purge` also deletes the
-  volumes, networks and secrets (all local data, the owner too).
-- **Logs:** `journalctl --user -u home-local-server` (with `HOME_MAILER=log` the setup and sign-in
-  mails are in it); `systemctl --user status home-local-postgres home-local-valkey home-local-server`.
-- **Owner:** the only account. Its password and authenticator key are in
-  `~/.local/share/home-server/` (mode 600; `local-owner-password.txt`, `local-owner-totp.txt`).
-- **Import Medley's database:** copy `~/.local/share/desk/desk.db` (read only, never import from the
-  live file) and run `home-import-desk` with `DATABASE_URL` and `VALKEY_URL` reaching the containers
-  from inside the rootless network namespace (`podman unshare --rootless-netns`; the services are on
-  an internal network and publish nothing). `scripts/home-local-import.sh` does exactly that.
-- **cliamp (music):** the container is added later as `hosts/home-local/quadlet-extra/home-local-cliamp.container`
-  (that directory is installed with the other units; keep the `home-local-` prefix).
-- **Not like the server:** the laptop has no Tailscale, so passkeys and the public origin are
-  `http://localhost:18080` only. The shelf is `~/Media/Books` here and `/var/srv/media/books` on the server.
+- The image comes from the medley repository (`localhost/home-server:dev`), built through `heavy` with 6 jobs.
+- There is no GPU (`HOME_MEDIA_HWACCEL=cpu`).
+- The media folders are `~/Media/Movies` (written), `~/Media/Shows` (read-only) and `~/Media/Books` (the shelf, read-only).
+- There is no mail (`HOME_MAILER=log`), no auto-update and no backup timer.
+- The entry point `home-local-traefik` uses plain HTTP on 127.0.0.1. It has no certificate and no route out.
+- The names of all units, containers, volumes, networks and podman secrets start with `home-local-`.
+
+Later, the move is a deploy: `scripts/deploy-home.sh` to the real host.
+
+- **Entry point:** `home-local-traefik` is the only container with a published port. It has two ports, one for each app.
+- **Home:** `http://localhost:18080`, for Medley and the browser. Port 8080 is Steam's.
+- **Why localhost:** WebAuthn refuses an IP address as the origin. Use the name, not 127.0.0.1, for passkeys.
+- **Vault:** `127.0.0.1:8222`. `tailscale serve` on the laptop sends `https://thinkpad.<tailnet>.ts.net` there.
+- **Certificate:** the vault keeps the certificate of Tailscale. The laptop has no Cloudflare certificate.
+- **Install / update:** `scripts/deploy-home.sh --local` (the same as `scripts/deploy-home-local.sh`).
+- **What the deploy does:** it makes the missing podman secrets, writes `~/.config/home-local/home.env` and copies the units.
+- **After that:** it copies Traefik's files to `~/.config/home-local/traefik/`, starts the services and checks both ports.
+- **The vault:** the deploy restarts it only when its unit changed. Set `HOME_LOCAL_OWNER_EMAIL` for the first deploy.
+- **Rebuild:** `--build` builds the image again.
+- **Stop / start:** `scripts/deploy-home.sh --local --stop` and `--start`.
+- **At login:** Home's units have no `[Install]`, so Home stays stopped after a reboot. The vault and Traefik start at login.
+- **Remove:** `--remove` deletes the units and keeps the data.
+- **Purge:** `--remove --purge` also deletes the volumes, networks and secrets: all local data, the owner too.
+- **Logs:** `journalctl --user -u home-local-server`. With `HOME_MAILER=log`, the setup and sign-in mails are in it.
+- **Status:** `systemctl --user status home-local-traefik home-local-postgres home-local-valkey home-local-server`.
+- **Owner:** the only account. Its password and authenticator key are in `~/.local/share/home-server/` (`local-owner-password.txt`, `local-owner-totp.txt`, mode 600).
+- **Import Medley's database:** `scripts/home-local-import.sh`. It reads a copy of `~/.local/share/desk/desk.db`, never the live file.
+- **How the import connects:** it runs `home-import-desk` inside the rootless network namespace (`podman unshare --rootless-netns`).
+- **Why:** the services are on internal networks and publish nothing.
+- **cliamp (music):** it comes later as `hosts/home-local/quadlet-extra/home-local-cliamp.container`. Keep the `home-local-` prefix.
+- **The shelf:** `~/Media/Books` here, and `/var/srv/media/books` on the server.
 
 ### Password vault
 
 The password vault is Vaultwarden, a server that the Bitwarden apps connect to. It replaces 1Password.
-Its place is the home server: `hosts/home/quadlet/vaultwarden.container`, in the table above.
-The deploy starts it, checks it and runs `tailscale serve --bg --https=8443 http://127.0.0.1:8222`.
-The address is `https://home.<tailnet>.ts.net:8443`. Only your devices on the tailnet can open it.
+Its place is the home server: `hosts/home/quadlet/vaultwarden.container`, in the table above. The
+deploy starts it and checks it. Its address is `https://vault.arbikullakshi.com`, through Traefik. Only
+your devices on the tailnet can open it.
 
-- **Settings:** `hosts/home/vaultwarden.env` (not committed) holds the address as `DOMAIN`.
-  Copy `vaultwarden.env.example` and type your tailnet name. Passkeys and the apps use this exact address.
+- **Settings:** `hosts/home/vaultwarden.env` (not in Git) holds the address as `DOMAIN`.
+- **Address:** copy `vaultwarden.env.example`. Passkeys and the apps use this exact address.
 - **Sign-up is off.** Your account comes from the laptop's test vault (below). There is no admin page.
 - **Backups:** `vaultwarden-backup.timer` makes one copy each night on the media disk.
-  Your master password encrypts the vault data. Each Bitwarden app also keeps an encrypted copy.
+- **Encryption:** your master password encrypts the vault data. Each Bitwarden app also keeps an encrypted copy.
 
-**The test copy on the laptop.** Until the home server runs, `hosts/home-local/quadlet/home-local-vaultwarden.container`
-runs the same server on the laptop. Its data is in `~/.local/share/vaultwarden`, and the laptop backup saves it.
-Its address is in `~/.config/home/vaultwarden-local.env` (`https://thinkpad.<tailnet>.ts.net`, port 443).
+**The test copy on the laptop.** Until the home server runs, `home-local-vaultwarden` runs the same server
+on the laptop. Its data is in `~/.local/share/vaultwarden`, and the laptop backup saves it. Its address is
+in `~/.config/home/vaultwarden-local.env`: `https://thinkpad.<tailnet>.ts.net`. `tailscale serve` on the
+laptop sends that address to `home-local-traefik` on `127.0.0.1:8222`, and Traefik sends it to the vault.
 
 **Owner action, one time (done on the laptop on 2026-12-06):**
 
@@ -222,26 +314,29 @@ Its address is in `~/.config/home/vaultwarden-local.env` (`https://thinkpad.<tai
 **Move the vault to the home server:**
 
 1. On the laptop, run `systemctl --user stop home-local-vaultwarden`.
-2. Copy the contents of `~/.local/share/vaultwarden` into the server's `vaultwarden-data` volume
-   (`podman volume import vaultwarden-data <tar>` on the server, before the first start).
+2. Copy the contents of `~/.local/share/vaultwarden` into the `vaultwarden-data` volume on the server, before the first start.
+   The command on the server is `podman volume import vaultwarden-data <tar>`.
 3. Run `scripts/deploy-home.sh`.
-4. In each app, change the server URL to `https://home.<tailnet>.ts.net:8443`.
+4. In each app, change the server URL to `https://vault.arbikullakshi.com`.
 5. Remove the laptop unit from `~/.config/containers/systemd/`.
 6. On the laptop, run `tailscale serve --https=443 off`.
 
 Passkeys that you keep in the vault stay valid, because the websites own them, not the vault address.
-The passkey that unlocks the vault itself (if you add one) is bound to the address, so add it again after the move.
+The passkey that unlocks the vault itself (if you add one) is bound to the address. Add it again after the move.
 
 **Remove 1Password** only when you are sure the vault works: its autostart file, its key binding in cachyos-dotfiles,
 its packages and its extension. The backup passphrase in the cachyos-dotfiles docs moves to the vault.
 
 ### Left out, on purpose
 
-- Power control from Home, the status card (Beszel), Garage/SFTPGo, the AI chat, quiet-hours GPU and
-  CPU power limits, the host firewall and encrypted-DNS settings of the Ubuntu setup: none is in the
-  new app or the new image; uCore's own firewall is nftables defaults and nothing listens but SSH.
-- Backups of `home-data` and `postgres-data` volumes beyond the nightly dump: `podman volume export
-  home-data` by hand. The dump lands on the media disk, which is **not** a second disk.
+- Some parts of the Ubuntu setup are not in the new app or the new image.
+- These parts are power control from Home, the status card (Beszel), Garage/SFTPGo and the AI chat.
+- Also not there: quiet-hours GPU and CPU power limits, the host firewall and the encrypted-DNS settings.
+- uCore keeps its own nftables firewall defaults.
+- Only SSH and Traefik listen. Traefik listens on the tailnet address only.
+- The nightly dump is the only backup of `home-data` and `postgres-data`.
+- For more, run `podman volume export home-data` by hand.
+- The dump goes to the media disk. That is **not** a second disk.
 
 ## 1. What you need
 
