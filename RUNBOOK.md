@@ -29,6 +29,9 @@ for the account the Ubuntu installer creates; use yours.
 | [The entry point](#the-entry-point) | Traefik, the names, the DNS records and the Cloudflare token |
 | [Testing on the laptop](#testing-on-the-laptop) | the laptop, until the home host is reinstalled |
 | [Password vault](#password-vault) | the home server (a test copy on the laptop), your devices |
+| [Ollama](#ollama) | the old box and the home server: move the models |
+| [Server monitor](#server-monitor) | the home server, your browser |
+| [Snowflake proxy](#snowflake-proxy) | the home server |
 | [1. What you need](#1-what-you-need) | anywhere |
 | [2. BIOS](#2-bios) | at the server, keyboard and monitor |
 | [3. Install Ubuntu Server](#3-install-ubuntu-server) | at the server |
@@ -72,6 +75,12 @@ All units are rootless Quadlet units of `core` (`hosts/home/quadlet/`):
 | `traefik` | the one entry point (Traefik 3.7, digest-pinned), certificates in volume `traefik-acme` | HTTPS on port 443 of the tailnet address only |
 | `home-server` | Home (sign-in, Cinema, Library); GPU through CDI; the backend for Medley | `traefik` only, as `https://home.<domain>` (internal `edge` network) |
 | `vaultwarden` | the password vault (Vaultwarden 1.37.5, digest-pinned), volume `vaultwarden-data` | `traefik` only, as `https://vault.<domain>` (internal `edge` network) |
+| `ollama` | the local AI models (Ollama 0.40.4, digest-pinned); GPU through CDI; volume `ollama-models` | `home-server` only (internal `ollama` network); no Traefik route |
+| `beszel` | the server monitor hub (Beszel 0.21.0, digest-pinned), volume `beszel-data` | `traefik` only, as `https://home.<domain>/monitor` (internal `edge` network) |
+| `beszel-agent` | the monitor agent (host, disks, GPU, containers), volume `beszel-agent-data` | nothing; it connects to the hub (internal `beszel` network) |
+| `beszel-socket-proxy` | four read-only Podman API calls for the agent | `beszel-agent` only (internal `beszel-socket` network) |
+| `beszel-pair` | one time: connects the agent to the hub | the `beszel` network |
+| `snowflake` | Tor's Snowflake proxy (v2.15.1, digest-pinned) | nothing; outgoing connections only (its own `snowflake` network) |
 | `postgres` | PostgreSQL 18.6 (digest-pinned), volume `postgres-data` | the internal `backend` network only |
 | `valkey` | Valkey 9.0 (digest-pinned), append-only file in `valkey-data` | the internal `backend` network only |
 | `postgres-backup` + timer | `pg_dump` at 03:15 into `/var/srv/media/backups/postgres`, kept 14 days | the `backend` network |
@@ -85,7 +94,8 @@ when the image comes from `somethim/medley`.
 ### The entry point
 
 Traefik is the only way into the home server. It is the only unit with a published port. The apps
-publish no port. Traefik reaches them on the internal `edge` network. Of the apps, only `home-server` has a route out. This is the same
+publish no port. Traefik reaches them on the internal `edge` network. Of the apps, only `home-server`, `ollama` and `snowflake`
+have a route out, each on a network of its own. This is the same
 design as the work projects: one router in front, internal networks behind it.
 
 **Why Traefik again.** On the Ubuntu host, Traefik and Let's Encrypt served Home (`home-tls`). The first
@@ -97,6 +107,8 @@ The owner wants one entry point in a container, with every app behind it, as in
 the work projects. Traefik gives that. Tailscale stays the connection: Traefik listens on the tailnet address only.
 
 - **Names.** `https://home.arbikullakshi.com` goes to `home-server`. `https://vault.arbikullakshi.com` goes to `vaultwarden`.
+- **Monitor.** The path `/monitor` of Home's name goes to `beszel`. `HOME_MONITOR_PATH` in `hosts/home/home.env` sets the path.
+- **Ollama.** Ollama has no name and no route. It has no authentication, so only `home-server` can connect to it.
 - **Where the names live.** Each name has one place: `HOME_PUBLIC_ORIGIN` in `hosts/home/home.env`, and `DOMAIN` in `hosts/home/vaultwarden.env`.
 - **Routes.** Traefik reads the two settings from its environment. `hosts/home/traefik/dynamic.yml` makes one route for each name.
 - **Configuration.** Traefik uses its file provider. There is no podman socket, no dashboard, no API and no access log.
@@ -116,6 +128,14 @@ The networks:
 | `edge-out` | no | `traefik` | Let's Encrypt and Cloudflare's API |
 | `home` | no | `home-server` | mail (Resend), TMDB, Gutenberg |
 | `backend` | yes | `home-server`, `postgres`, `valkey`, `postgres-backup` | the database and the cache |
+| `ollama` | yes | `home-server`, `ollama` | Home connects to Ollama (`HOME_OLLAMA_URL`) |
+| `ollama-out` | no | `ollama` | model downloads (`ollama pull`) |
+| `beszel` | yes | `beszel`, `beszel-agent`, `beszel-pair` | the agent connects to the hub |
+| `beszel-socket` | yes | `beszel-agent`, `beszel-socket-proxy` | container data, read only |
+| `snowflake` | no | `snowflake` | the Tor broker, the users and the Tor bridge |
+
+Each network with a route out has one unit on it. No other unit can connect to Ollama or to the Snowflake proxy
+through it.
 
 The vault has no route out. It needs none: it sends no mail, and the HIBP check is off. With no route
 out, it gets no website icons (`DISABLE_ICON_DOWNLOAD=true`). So no other company learns the sites in
@@ -197,14 +217,16 @@ write the folders that `core` owns, and no folder needs `chmod 777`. The series 
 ```bash
 cp hosts/home/home.env.example hosts/home/home.env     # set the owner address and mail; HOME_PUBLIC_ORIGIN is Home's name
 cp hosts/home/vaultwarden.env.example hosts/home/vaultwarden.env   # DOMAIN is the vault's name
-./scripts/deploy-home.sh --init-secrets                # makes secret-key, data-key, postgres-password, valkey-password
+cp hosts/home/ollama.env.example hosts/home/ollama.env             # Ollama's port and browser origins
+./scripts/deploy-home.sh --init-secrets                # makes secret-key, data-key, postgres-password, valkey-password,
+                                                       # beszel-password (the monitor login), beszel-agent-token
 printf %s 'the Resend API key' > hosts/home/secrets/smtp-password     # yours to supply (optional: secrets/tmdb-read-token)
 # hosts/home/secrets/cloudflare-dns-token: yours to supply ("The entry point")
 ./scripts/deploy-home.sh --check                       # local validation, touches nothing
 ./scripts/deploy-home.sh                               # the deploy
 ```
 
-Git ignores `hosts/home/home.env`, `hosts/home/vaultwarden.env` and `hosts/home/secrets/*`. Keep a copy of
+Git ignores `hosts/home/home.env`, `hosts/home/vaultwarden.env`, `hosts/home/ollama.env` and `hosts/home/secrets/*`. Keep a copy of
 the secret files in the password vault. **`data-key` seals every enrolled second factor. A new
 `data-key` locks everyone out.** The script does not replace a `home-data-key` or `home-secret-key`
 that is on the host with different content. Only `--force-keys` lets it do that.
@@ -219,10 +241,10 @@ It does these steps:
 5. It writes Traefik's published port with the tailnet address of the host.
 6. It runs `systemctl --user daemon-reload`.
 7. It restarts the services only when something changed. Otherwise it runs `start`, which does nothing.
-8. It enables the backup timers and `podman-auto-update.timer`.
+8. It enables the backup timers, `podman-auto-update.timer` and `podman.socket` (for the monitor's proxy).
 9. It makes or corrects the two DNS records.
-10. It runs the health check of each container.
-11. It opens `/healthz` and `/alive` through Traefik with the real names and a trusted certificate.
+10. It runs the health check of each container. It shows a warning if Ollama found no GPU.
+11. It opens `/healthz`, `/alive` and `/monitor/api/health` through Traefik with the real names and a trusted certificate.
 
 `podman-auto-update.timer` pulls a newer `home-server:latest` each day. It rolls back an image that is
 not healthy. The first certificate can take some minutes. The deploy waits up to 5 minutes for each name.
@@ -230,11 +252,14 @@ not healthy. The first certificate can take some minutes. The deploy waits up to
 ### Check it
 
 ```bash
-ssh core@home 'systemctl --user status traefik home-server vaultwarden postgres valkey; systemctl --user list-timers'
+ssh core@home 'systemctl --user status traefik home-server vaultwarden postgres valkey ollama beszel beszel-agent snowflake'
+ssh core@home 'systemctl --user list-timers'
 ssh core@home 'podman healthcheck run traefik; podman healthcheck run home-server; podman exec postgres pg_isready -U home -d home'
 ssh core@home "podman ps --format '{{.Names}} {{.Ports}}'"   # only traefik has a port: <tailnet address>:443->8443
 curl -fsS https://home.arbikullakshi.com/healthz           # from any tailnet device
 curl -fsS https://vault.arbikullakshi.com/alive
+curl -fsS https://home.arbikullakshi.com/monitor/api/health
+ssh core@home 'podman exec ollama ollama list'              # the models
 ssh core@home 'systemctl --user start postgres-backup.service; ls /var/srv/media/backups/postgres'
 ssh core@home 'journalctl --user -u traefik -n 50'         # a refused token, a missing route; also -u home-server
 ```
@@ -327,10 +352,111 @@ The passkey that unlocks the vault itself (if you add one) is bound to the addre
 **Remove 1Password** only when you are sure the vault works: its autostart file, its key binding in cachyos-dotfiles,
 its packages and its extension. The backup passphrase in the cachyos-dotfiles docs moves to the vault.
 
+### Ollama
+
+Ollama runs the local AI models on the GPU. Ollama has no authentication. So it publishes no port and has no
+Traefik route. Only `home-server` can connect to it, on the internal `ollama` network, at `HOME_OLLAMA_URL`.
+An AI page in the Home app will use it later.
+
+Ollama has its own route out, the `ollama-out` network. It uses
+that route only to download models.
+
+- **Settings:** `hosts/home/ollama.env` (not in Git). Copy `ollama.env.example`.
+- **Port:** `OLLAMA_HOST` sets the port. The port in `HOME_OLLAMA_URL` (`hosts/home/home.env`) must be the same. The deploy checks this.
+- **Browser origins:** `OLLAMA_ORIGINS` (`moz-extension://*` for a Firefox extension). With no route, no browser can connect now.
+- **GPU:** the RTX 2060 (12 GB) through CDI, as for `home-server`.
+- **Memory:** one model at a time. Ollama unloads it after 10 minutes without use.
+- **Models:** the volume `ollama-models`. The backups do not copy it.
+- **More models:** `ssh core@home podman exec ollama ollama pull qwen3:14b`.
+
+**Move the models from the old box.** **Owner action** (or an agent with your approval). Do this before you wipe
+the old box.
+
+The old box runs Ollama in Docker, in the container `ollama-backend`. Only that box has the custom
+model `mail-sorter`. These steps copy the full volume, so you do not pull the other models
+(`qwen3:14b`, `qwen2.5-coder:14b`, `qwen3:4b`) again. The copy can be up to 30 GB on the media disk.
+
+On the old box (`ssh -t admin@infra-host`):
+
+```bash
+sudo docker exec ollama-backend ollama list                  # mail-sorter is in the list
+sudo mkdir -p /srv/media/backups/ollama
+# A text copy of mail-sorter's settings (its Modelfile), for the record
+sudo docker exec ollama-backend ollama show mail-sorter --modelfile | sudo tee /srv/media/backups/ollama/mail-sorter.Modelfile >/dev/null
+# The volume's folder on the old box
+v="$(sudo docker inspect ollama-backend --format '{{range .Mounts}}{{if eq .Destination "/ollama"}}{{.Source}}{{end}}{{end}}')"; echo "$v"
+sudo docker stop ollama-backend                              # no writes during the copy
+sudo tar -C "$v" -cf /srv/media/backups/ollama/ollama-models.tar .
+sudo tar -tf /srv/media/backups/ollama/ollama-models.tar | grep 'manifests/.*/mail-sorter/'   # one line at least
+```
+
+On the home server, after the first deploy (`ssh core@home`). The media disk is the same disk, now at `/var/srv/media`:
+
+```bash
+systemctl --user stop ollama
+podman volume import ollama-models /var/srv/media/backups/ollama/ollama-models.tar
+# Ollama runs as user 65532 in its container: give it the files
+podman unshare chown -R 65532:65532 "$(podman volume inspect ollama-models --format '{{.Mountpoint}}')"
+systemctl --user start ollama
+podman exec ollama ollama list                               # mail-sorter, qwen3:14b, qwen2.5-coder:14b, qwen3:4b
+podman exec ollama ollama run mail-sorter 'Say OK.'          # an answer, from the GPU
+```
+
+Keep `ollama-models.tar` and `mail-sorter.Modelfile` on the media disk. They are the only copy of `mail-sorter`.
+If the tar file is lost, pull the other models again (`ollama pull qwen3:14b` and the others), but `mail-sorter` is gone.
+
+### Server monitor
+
+Beszel shows the host: CPU, memory, temperatures, the SSD, the media disk, the GPU and each container, with history.
+Its address is `https://home.arbikullakshi.com/monitor`, through Traefik, on the tailnet only.
+
+- **Login:** Beszel has its own login. The stack has no forward authentication yet, so the Home sign-in does not protect the page. A later plan adds it.
+- **Your account:** the hub makes it at its first start, with `HOME_OWNER_EMAIL` and the password in `hosts/home/secrets/beszel-password`.
+- **Password:** keep it in the password vault. Do not change it after the first start: the pairing job signs in with it.
+- **Path:** Beszel can serve its pages under a path. The deploy sets `BESZEL_HUB_APP_URL` to Home's name and the path.
+- **Traefik:** it removes the path before it sends a request to the hub. The `monitor` route wins over Home's route for that path.
+- **Agent:** `beszel-agent` connects to the hub on the internal `beszel` network. It has no SSH listener and no host network.
+- **Network traffic:** the page shows the traffic of each container, but not the total of the host.
+- **Containers:** the agent gets container data through `beszel-socket-proxy`. The proxy allows four read calls and refuses all other calls.
+- **The four calls:** the version, the engine information, the container list and the data of one container.
+- **Media disk:** the agent sees the empty folder `/var/srv/media/.beszel`, read-only. That gives the size of the disk.
+- **Pairing:** `beszel-pair` runs one time after the hub starts. It gives the agent token to the hub and the hub key to the agent.
+
+### Snowflake proxy
+
+The Snowflake proxy helps people in censored countries connect to Tor. Any Snowflake user can get your proxy. It
+is not a Tor relay or a Tor exit. It sends the traffic of its users to Tor's Snowflake bridge.
+
+- **No way in:** the proxy only makes outgoing connections: to Tor's broker, to its users (WebRTC) and to Tor's bridge.
+- **No port:** it publishes no port and has no Traefik route. You do not need a port forward on the router.
+- **Alone:** it is the only unit on its own network, `snowflake`. It has no network in common with other units.
+- **Limits:** a read-only root, no capabilities, no new privileges, 384 MB of memory, 256 processes.
+- **Capacity:** `-capacity 10` lets 10 users connect at the same time.
+- **Log:** `-summary-interval 1h` writes a summary to the journal each hour: connections and traffic.
+
+**NAT type.** The ISP uses CGNAT, so the proxy is behind the NAT of the ISP and the NAT of the router. Podman's
+network adds one more. So its NAT type is likely `restricted`.
+
+A `restricted` proxy gets fewer users than an
+`unrestricted` proxy, but it works. On the old box, a Docker network gave the type `strict`. With `strict`,
+the proxy also works, but it gets even fewer users.
+
+```bash
+ssh core@home 'journalctl --user -u snowflake | grep -iE "NAT type|connections" | tail'
+```
+
+**Stop it for a time:** `ssh core@home systemctl --user stop snowflake`. It starts again at the next boot or deploy.
+**Remove it:** delete `snowflake.container` and `snowflake.network` from `hosts/home/quadlet/` and from
+`~/.config/containers/systemd/` on the host. Also remove the Snowflake checks from `ci/home-host.sh`.
+
+**Not as on the old box.** On the old box, an nftables rule kept the proxy away from the LAN and the tailnet.
+Rootless Podman has no such rule for one container. The proxy connects only to the broker, the bridge and the
+WebRTC addresses of its users.
+
 ### Left out, on purpose
 
 - Some parts of the Ubuntu setup are not in the new app or the new image.
-- These parts are power control from Home, the status card (Beszel), Garage/SFTPGo and the AI chat.
+- These parts are power control from Home, Garage/SFTPGo and the AI chat.
 - Also not there: quiet-hours GPU and CPU power limits, the host firewall and the encrypted-DNS settings.
 - uCore keeps its own nftables firewall defaults.
 - Only SSH and Traefik listen. Traefik listens on the tailnet address only.
@@ -1755,6 +1881,9 @@ Tailscale grants), is in [docs/stacks.md](docs/stacks.md#retired-apps-2026-10-20
 
 ### Removing Ollama's models
 
+**Before you wipe the old box, save `mail-sorter`:** [Ollama](#ollama), "Move the models from the old box". Do not
+remove the `ollama-models` volume before that. The home server on uCore runs Ollama again.
+
 Ollama (and its one-shot `ollama-pull`) no longer run: llama-server is the only AI engine. A
 release removes the two containers from the `ai` stack by
 itself (`docker compose up --remove-orphans`), but provisioning neither creates nor deletes the
@@ -1788,6 +1917,8 @@ stays installed for later instances.
 those runners; GitHub-hosted deploy jobs still need them.
 
 ## 14. Snowflake
+
+**On uCore:** [Snowflake proxy](#snowflake-proxy). The text below is for the Ubuntu host.
 
 The host runs Tor's standalone Snowflake proxy (roles/snowflake,
 [docs/host.md](docs/host.md#snowflake)): it relays up to 10 censored users at once to Tor's
