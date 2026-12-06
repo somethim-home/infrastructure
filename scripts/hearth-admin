@@ -69,8 +69,9 @@ fi
 # Each unit's container has the unit's name. The database and its owner are both "home".
 db_name=home
 db_user=home
-# The server's links, as latchkey writes them (pages: /setup and /sign-in/link) in a mail or the log's link= field.
-link_pattern='https?://[^ "]*/(setup|sign-in/link)[^ "]*'
+# The server's links, as latchkey writes them (pages: /setup and /sign-in/link) in a mail or the log's link= field: with
+# their token (the start banner names /setup with none).
+link_pattern='https?://[^ "]*/(setup|sign-in/link)[?#][^ "]+'
 
 setting() { on "sed -n 's/^$1=//p' $env_file | tail -n 1"; } # setting <VAR>: from the server's home.env
 confirm_word() { # confirm_word <word> <question>: the person types the word, or nothing happens
