@@ -43,6 +43,8 @@ Environment=HOME_PHOTOS_ROOT=/photos
 Environment=HOME_PHOTOS_UPLOADS=/photo-uploads
 Environment=HOME_FILES_ROOT=/drive
 Environment=HOME_FILES_UPLOADS=/file-uploads
+# Files leaves out these top folders of the drive (Books has its own app; Tools are the server's own).
+Environment=HOME_FILES_EXCLUDE=Books,Tools
 
 Secret=home-local-secret-key,type=mount,target=/run/secrets/secret.key,uid=65532,gid=65532,mode=0400
 Secret=home-local-data-key,type=mount,target=/run/secrets/data.key,uid=65532,gid=65532,mode=0400
