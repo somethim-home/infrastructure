@@ -10,7 +10,7 @@ After=network-online.target postgres.service valkey.service
 [Container]
 ContainerName=home-server
 # A private image: `podman login ghcr.io` once as this user. Change the repository here when the
-# image is built from somethim/medley.
+# image is built from somethim/hearth.
 Image=ghcr.io/somethim-home/home-server:latest
 # podman-auto-update.timer pulls a newer :latest and restarts the unit, rolling back if the new
 # container does not come up healthy.

@@ -90,7 +90,7 @@ All units are rootless Quadlet units of `core` (`hosts/home/quadlet/`):
 `home-server` gets `DATABASE_URL` and `VALKEY_URL` as podman secrets in its environment. The two values
 hold the passwords. **The app does not use them yet.** They are there, so the move to Postgres and Valkey
 needs no change here. The image reference is one line, `Image=` in `home-server.container`. Change it
-when the image comes from `somethim/medley`.
+when the image comes from `somethim/hearth`.
 
 ### The entry point
 
