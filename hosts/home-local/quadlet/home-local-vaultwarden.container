@@ -19,8 +19,8 @@ NoNewPrivileges=true
 Tmpfs=/tmp
 Volume=%h/.local/share/vaultwarden:/data:Z
 Environment=DOMAIN=https://thinkpad.tail035235.ts.net
-# Open only while the owner makes the account; RUNBOOK.md "Password vault" sets it to false afterwards.
-Environment=SIGNUPS_ALLOWED=true
+# Closed: the owner's account exists (2026-12-06). Nobody else can sign up.
+Environment=SIGNUPS_ALLOWED=false
 Environment=INVITATIONS_ALLOWED=false
 Environment=PASSWORD_HINTS_ALLOWED=false
 Environment=SHOW_PASSWORD_HINT=false
