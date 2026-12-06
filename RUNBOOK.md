@@ -263,7 +263,7 @@ It does these steps:
    It restarts `llama-server` only when its own files changed. It waits for the model download and shows the progress.
    It starts `cloudflared` only when `hosts/home/secrets/cloudflare-tunnel-token` exists. If the file is missing,
    it removes the unit and shows a message. The deploy does not stop.
-8. It enables the backup timers, `podman-auto-update.timer` and `podman.socket` (for the monitor's proxy).
+8. It enables the backup timers and `podman.socket` (for the monitor's proxy). It disables `podman-auto-update.timer`.
 9. It makes or corrects the two DNS records. With the tunnel token, it also makes the record of the public Send page.
 10. It runs the health check of each container. It asks `llama-server` for one token on the `llama` network.
     It shows a warning if `llama-server` found no CUDA device.
@@ -271,8 +271,7 @@ It does these steps:
 12. On the `share` entry point, it makes sure that `/api/config` answers and that sign-in, `/api/sync`, `/admin` and
     `/api/accounts/profile` get 404. With the tunnel, it also tries `/api/config` and `/api/sync` on the public name.
 
-`podman-auto-update.timer` pulls a newer `home-server:latest` each day. It rolls back an image that is
-not healthy. The first certificate can take some minutes. The deploy waits up to 5 minutes for each name.
+`podman-auto-update.timer` stays off. The owner moves images by hand: with this deploy, or with `podman load`. The first certificate can take some minutes. The deploy waits up to 5 minutes for each name.
 
 ### Check it
 
