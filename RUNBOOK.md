@@ -27,6 +27,7 @@ for the account the Ubuntu installer creates; use yours.
 | --- | --- |
 | [Home server on uCore](#home-server-on-ucore) | the home host: first boot, then `scripts/deploy-home.sh` |
 | [Testing on the laptop](#testing-on-the-laptop) | the laptop, until the home host is reinstalled |
+| [Password vault](#password-vault) | the laptop, your devices |
 | [1. What you need](#1-what-you-need) | anywhere |
 | [2. BIOS](#2-bios) | at the server, keyboard and monitor |
 | [3. Install Ubuntu Server](#3-install-ubuntu-server) | at the server |
@@ -184,6 +185,50 @@ The move later is a redeploy: `scripts/deploy-home.sh` on the real host.
   (that directory is installed with the other units; keep the `home-local-` prefix).
 - **Not like the server:** the laptop has no Tailscale, so passkeys and the public origin are
   `http://localhost:18080` only. The shelf is `~/Media/Books` here and `/var/srv/media/books` on the server.
+
+### Password vault
+
+The password vault is Vaultwarden, a server that the Bitwarden apps connect to. It replaces 1Password.
+It runs on the laptop now. It is not a test copy: it holds the real vault.
+
+- **Unit:** `hosts/home-local/quadlet/home-local-vaultwarden.container`, copied to
+  `~/.config/containers/systemd/`. It starts at login.
+- **Data:** `~/.local/share/vaultwarden`. The laptop backup (`backup/capture.py` in cachyos-dotfiles) saves this folder.
+  Your master password encrypts the vault data. Each Bitwarden app also keeps an encrypted copy.
+- **Address:** `https://thinkpad.tail035235.ts.net`. Only your devices on the tailnet can open it.
+  `tailscale serve --bg --https=443 http://127.0.0.1:8222` gives the HTTPS address. Tailscale keeps this setting.
+  The container publishes on 127.0.0.1:8222 only.
+- **No admin page.** The settings are in the unit file.
+
+**Owner action, one time:**
+
+1. Install the apps: `sudo pacman -S bitwarden bitwarden-cli`. On the phone, install Bitwarden.
+   On the phone, Tailscale must be on.
+2. In a browser on the laptop, open the address.
+3. Make your account with a long master passphrase. Nobody can reset the passphrase, so also keep it on paper.
+4. Set `SIGNUPS_ALLOWED=false` in the unit, in the repo and in `~/.config/containers/systemd/`.
+5. Run `systemctl --user daemon-reload && systemctl --user restart home-local-vaultwarden`.
+6. In the Bitwarden apps, select "Self-hosted".
+7. Type the address as the server URL.
+8. In 1Password, export your data to the `.1pux` format.
+9. In the web vault, use Tools, Import data, "1Password (1pux)".
+10. Delete the export file.
+11. In Settings, Security, turn on two-step login.
+12. Save the recovery code.
+13. Remove 1Password: its autostart file, its key binding in cachyos-dotfiles, and its packages.
+    The backup passphrase in the cachyos-dotfiles docs moves to the vault.
+
+**After a format:** the restore puts back `~/.local/share/vaultwarden` and this repo. Then:
+
+1. Copy the unit to `~/.config/containers/systemd/`.
+2. Run `systemctl --user daemon-reload && systemctl --user start home-local-vaultwarden`.
+3. Run the `tailscale serve` command again.
+
+**To the home server later:**
+
+1. Copy the data folder to the server.
+2. Add the same unit there, with the server's address in `DOMAIN`.
+3. In the apps, change the server URL.
 
 ### Left out, on purpose
 

@@ -1,0 +1,40 @@
+# Vaultwarden: the password vault (Bitwarden-compatible server; the Bitwarden apps connect to it). Unlike the
+# other home-local units this is not a test copy: it holds the owner's real vault, so it starts at login.
+# Published on 127.0.0.1 only; `tailscale serve` gives it HTTPS at https://thinkpad.tail035235.ts.net for the
+# owner's devices on the tailnet (RUNBOOK.md, "Password vault"). The data is a folder in ~ so the laptop
+# backup (cachyos-dotfiles backup/capture.py) saves it. 1.37.5-alpine, pinned by digest; move it by hand.
+[Unit]
+Description=Vaultwarden (password vault)
+Wants=network-online.target
+After=network-online.target
+
+[Container]
+ContainerName=home-local-vaultwarden
+Image=docker.io/vaultwarden/server:1.37.5-alpine@sha256:bbe684a02d6b0db54256ff88eac9754f4519284a7b26314afc241fd7d0918191
+PublishPort=127.0.0.1:8222:80
+ReadOnly=true
+DropCapability=ALL
+AddCapability=CHOWN DAC_OVERRIDE FOWNER SETGID SETUID NET_BIND_SERVICE
+NoNewPrivileges=true
+Tmpfs=/tmp
+Volume=%h/.local/share/vaultwarden:/data:Z
+Environment=DOMAIN=https://thinkpad.tail035235.ts.net
+# Open only while the owner makes the account; RUNBOOK.md "Password vault" sets it to false afterwards.
+Environment=SIGNUPS_ALLOWED=true
+Environment=INVITATIONS_ALLOWED=false
+Environment=PASSWORD_HINTS_ALLOWED=false
+Environment=SHOW_PASSWORD_HINT=false
+# No admin page (no ADMIN_TOKEN): settings live in this file.
+HealthCmd=/healthcheck.sh
+HealthInterval=30s
+HealthTimeout=5s
+HealthStartPeriod=20s
+HealthRetries=5
+Notify=healthy
+
+[Service]
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
