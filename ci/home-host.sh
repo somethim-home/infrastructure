@@ -100,6 +100,7 @@ if [ -x "$gen" ]; then
   for s in home-server postgres valkey postgres-backup vaultwarden traefik ollama snowflake beszel beszel-pair beszel-agent beszel-socket-proxy; do grep -q -- "---$s.service---" "$work/q.log" || fail "no $s.service generated"; done
   grep -q 'HOME_TMDB_READ_TOKEN_FILE' "$work/q.log" || fail "the TMDB drop-in did not merge"
   grep -q -- '--publish 100.64.0.1:443:8443' "$work/q.log" || fail "Traefik's publish drop-in did not merge"
+  grep -qF -- '--env "POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256\x20--data-checksums"' "$work/q.log" || fail "Postgres initdb loses --data-checksums (quote the Environment= value)"
   [ "$(grep -c -- '--publish' "$work/q.log")" = 1 ] || fail "a service besides traefik publishes a port"
   ok "Quadlet generates the twelve services; only traefik publishes"
 else

@@ -26,7 +26,7 @@ Environment=POSTGRES_USER=home
 Environment=POSTGRES_DB=home
 Environment=POSTGRES_PASSWORD_FILE=/run/secrets/postgres_password
 # Passwords only, checksums on (new clusters).
-Environment=POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --data-checksums
+Environment="POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 --data-checksums"
 HealthCmd=["pg_isready", "-U", "home", "-d", "home"]
 HealthInterval=15s
 HealthTimeout=5s
