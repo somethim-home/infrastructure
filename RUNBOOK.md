@@ -74,7 +74,7 @@ All units are rootless Quadlet units of `core` (`hosts/home/quadlet/`):
 | --- | --- | --- |
 | `traefik` | the one entry point (Traefik 3.7, digest-pinned), certificates in volume `traefik-acme` | HTTPS on port 443 of the tailnet address only |
 | `home-server` | Home (sign-in, Cinema, Library); GPU through CDI; the backend for Medley | `traefik` only, as `https://home.<domain>` (internal `edge` network) |
-| `vaultwarden` | the password vault (Vaultwarden 1.37.5, digest-pinned), volume `vaultwarden-data` | `traefik` only, as `https://vault.<domain>` (internal `edge` network) |
+| `vaultwarden` | the password vault (Vaultwarden 1.37.5, digest-pinned), volume `vaultwarden-data`; mail through Resend | `traefik` only, as `https://vault.<domain>` (internal `edge` network); its own route out for mail (`vault-out`) |
 | `send-filter` | HAProxy 3.2 (digest-pinned): lets only a Send's token request through to the vault, and puts the public name in a file Send's URL | `traefik` only (internal `edge` network) |
 | `cloudflared` | the Cloudflare Tunnel of the public Send page (2026.12.0, digest-pinned); only when its token exists | nothing; outgoing connections only (its own `share-out` network); it reaches only `traefik:8444` (internal `share` network) |
 | `llama-server` | the local language model (llama.cpp v1.1.1, digest-pinned), an OpenAI-compatible API; GPU through CDI; volume `llama-models` (read only) | `home-server` only (internal `llama` network); no Traefik route |
@@ -132,6 +132,7 @@ The networks:
 | `edge-out` | no | `traefik` | Let's Encrypt and Cloudflare's API |
 | `share` | yes | `traefik`, `cloudflared` | the tunnel reaches the `share` entry point (`:8444`) |
 | `share-out` | no | `cloudflared` | the tunnel to Cloudflare |
+| `vault-out` | no | `vaultwarden` | mail through Resend's SMTP |
 | `home` | no | `home-server` | mail (Resend), TMDB, Gutenberg |
 | `backend` | yes | `home-server`, `postgres`, `valkey`, `postgres-backup` | the database and the cache |
 | `llama` | yes | `home-server`, `llama-server` | Home connects to the language model (`HOME_LLM_URL`) |
@@ -143,10 +144,10 @@ The networks:
 Each network with a route out has one unit on it. No other unit can connect to the model download, to the Snowflake proxy
 or to the tunnel through it.
 
-The vault has no route out. It needs none: it sends no mail, and the HIBP check is off. With no route
-out, it gets no website icons (`DISABLE_ICON_DOWNLOAD=true`). So no other company learns the sites in
-the vault. If you want icons, set `ICON_SERVICE=duckduckgo` in `vaultwarden.container`. Then each app
-gets the icons from DuckDuckGo, and the server stays without a route out.
+The vault has one route out, `vault-out`, for mail only (see [Mail and invitations](#mail-and-invitations)). The
+HIBP check is off. The vault gets no website icons (`DISABLE_ICON_DOWNLOAD=true`). So no other company learns the
+sites in the vault. If you want icons, set `ICON_SERVICE=duckduckgo` in `vaultwarden.container`. Then each app
+gets the icons from DuckDuckGo, and the server does not get them.
 
 **Passkeys are bound to the host name.** The new names need new passkeys. The home server is not
 installed yet, so nobody loses a passkey now. Do not change a name after the first sign-in.
@@ -336,7 +337,8 @@ your devices on the tailnet can open it.
 
 - **Settings:** `hosts/home/vaultwarden.env` (not in Git) holds the address as `DOMAIN`.
 - **Address:** copy `vaultwarden.env.example`. Passkeys and the apps use this exact address.
-- **Sign-up is off.** Your account comes from the laptop's test vault (below). There is no admin page.
+- **Sign-up is off.** Your account comes from the laptop's test vault (below). Other persons come only by invitation.
+  There is no admin page.
 - **Backups:** `vaultwarden-backup.timer` makes one copy each night on the media disk.
 - **Encryption:** your master password encrypts the vault data. Each Bitwarden app also keeps an encrypted copy.
 
@@ -385,7 +387,8 @@ sign-in and the API stay on the tailnet.
 
 **How a request goes:**
 
-1. The visitor opens `https://share.arbikullakshi.com/#/send/<id>/<key>`. Cloudflare holds the certificate.
+1. The visitor opens `https://share.arbikullakshi.com/#/send/<id>/<key>`, or `https://share.arbikullakshi.com/`.
+   Cloudflare holds the certificate.
 2. Cloudflare sends the request through the tunnel to `cloudflared` on the home server. The tunnel is outgoing
    only. The host has no open port for it.
 3. `cloudflared` sends it to `http://traefik:8444`, the `share` entry point. This entry point is not published.
@@ -393,12 +396,22 @@ sign-in and the API stay on the tailnet.
    that the Send page needs. Traefik gives 404 for all other paths.
 5. Every request gets a rate limit for each visitor (`Cf-Connecting-Ip`) and the `sec` headers.
 
+**The landing page.** The address `/` shows a small page, "Open a shared item", not the vault's sign-in page.
+`send-filter` serves it (`hosts/home/send-filter/share.html`, `share.css`, `share.js`). It has no inline script or
+style, and its CSP allows only files from the same name. The server never sees the part of a link after `#`. So:
+
+- When the address has `#/send/<id>/<key>`, the page opens `/?send#/send/<id>/<key>` at once.
+- Else the page shows one field. The visitor pastes the full link or only the code (`<id>/<key>`) and selects
+  **Open**. The page opens the same address.
+- `send-filter` answers `/?send` with the web vault's own page. The web vault must stay at `/`: it finds its API
+  from its own path.
+
 **The allow-list** (all other paths get 404: sign-in, `/api/accounts`, ciphers, sync, admin, notifications and
 attachments):
 
 | Router | Method and path | Why |
 | --- | --- | --- |
-| `share-page` | GET `/`, `/index.html` | the web vault's page |
+| `share-landing` | GET `/`, `/share/landing.js`, `/share/landing.css`, through `send-filter` | the landing page; `/?send` is the web vault's page |
 | `share-assets` | GET `/app/…`, `/locales/…`, `/images/…`, `/fonts/…` | the code, translations, images and fonts |
 | `share-files` | GET `/<name>.js`, `.css`, `.wasm`, `.json`, `.ico` | the bundles, the SDK, the manifest, the icon |
 | `share-style` | GET `/css/vaultwarden.css` | Vaultwarden's style sheet |
@@ -421,7 +434,8 @@ All other token requests get 404. Vaultwarden also writes its own URL (its `DOMA
 Send. `send-filter` puts `SEND_ORIGIN` in its place, so the visitor can download the file.
 
 **Tests.** `ci/home-host.sh` tests the allow-list and the form rules: the Send paths pass; sign-in, sync, admin and
-the other paths do not. The deploy tests the `share` entry point on the server (step 12).
+the other paths do not. It also makes sure that the landing page has no inline code, and it tests how the page reads
+a pasted link or code (with `node`). The deploy tests the `share` entry point on the server (step 12).
 
 **Risk that stays.** The Cloudflare account decides where the tunnel sends a request. Keep the account safe
 (two-step login). Keep the tunnel's public hostname on `http://traefik:8444`.
@@ -462,6 +476,51 @@ curl -s -o /dev/null -w '%{http_code}\n' https://share.arbikullakshi.com/api/syn
 curl -s -o /dev/null -w '%{http_code}\n' https://share.arbikullakshi.com/admin             # 404
 curl -s -o /dev/null -w '%{http_code}\n' -d 'grant_type=password' https://share.arbikullakshi.com/identity/connect/token   # 404
 ssh core@home 'journalctl --user -u cloudflared -n 20'                                     # "Registered tunnel connection"
+```
+
+### Mail and invitations
+
+The vault sends mail through Resend, the same provider and API key as Home (`hosts/home/secrets/smtp-password`, the
+podman secret `home-smtp-password`). The settings are in `vaultwarden.container`:
+
+- `SMTP_HOST=smtp.resend.com`, port 465 with TLS from the start (`SMTP_SECURITY=force_tls`), user `resend`.
+- The password comes from the mounted secret (`SMTP_PASSWORD_FILE`). It is never in a unit, a log or the repository.
+- The sender is `SMTP_FROM` in `hosts/home/vaultwarden.env` (`vault@arbikullakshi.com`), with the name "Vault".
+  Resend must know the domain (it does: Home sends from the same domain).
+- The vault has its own route out for mail, the `vault-out` network.
+
+What the vault sends:
+
+- **Invitations.** `INVITATIONS_ALLOWED=true`. Sign-up stays off (`SIGNUPS_ALLOWED=false`). So only a person that
+  an organization's owner or admin invites can make an account.
+- **New-device mails.** Each sign-in from a new device sends a mail to the account. A sign-in does not fail when the
+  mail fails (`REQUIRE_DEVICE_EMAIL=false`).
+- **No sign-up check.** `SIGNUPS_VERIFY=false`. The invitation link already proves the address. Your own account was
+  made with no mail, so it has no proved address: with the check on, your next sign-in on a new device would stop
+  until you answer a mail.
+
+**Owner action: invite a person.**
+
+1. Open `https://vault.arbikullakshi.com` and sign in.
+2. Make an organization, or select one: **New organization** (the free plan is enough).
+3. In the organization, open **Members** and select **Invite member**.
+4. Type the person's mail address. Select the role (**User** is enough) and the collections.
+5. Select **Save**. The vault sends the invitation from `vault@arbikullakshi.com`.
+6. Give the person access to the vault on the tailnet: in the Tailscale admin console, share the machine `home`
+   with them (**Machines → home → Share**). The invitation link and the vault are on `vault.arbikullakshi.com`,
+   which only tailnet devices can open.
+7. The person accepts the share in Tailscale, opens the link in the mail and makes the account.
+8. In **Members**, select **Confirm** for the person. Then the person sees the shared items.
+
+**Check the mail.** There is no admin page, so there is no SMTP test button. To test the connection and the
+password without a mail (on the host):
+
+```bash
+podman run --rm --network vault-out --secret home-smtp-password,type=mount,target=/run/secrets/p \
+  --entrypoint sh docker.io/curlimages/curl:8.22.0 -c \
+  'curl -sS --url smtps://smtp.resend.com:465 -u "resend:$(cat /run/secrets/p)" -X NOOP -o /dev/null -w "%{response_code}\n"'
+# 250: the vault's network reaches Resend, and Resend accepts the key
+journalctl --user -u vaultwarden | grep -i mail       # a failed mail shows "Error sending"
 ```
 
 **Remove 1Password** only when you are sure the vault works: its autostart file, its key binding in cachyos-dotfiles,

@@ -84,6 +84,8 @@ vault_origin="$(setting vaultwarden.env DOMAIN)"
 send_origin="$(setting vaultwarden.env SEND_ORIGIN)" # the public Send page (RUNBOOK.md, "Sharing from the vault (Send)")
 case "$home_origin" in https://?*) ;; *) die "HOME_PUBLIC_ORIGIN in hosts/home/home.env must be https://<name>" ;; esac
 case "$vault_origin" in https://?*) ;; *) die "DOMAIN in hosts/home/vaultwarden.env must be https://<name>" ;; esac
+# The vault's mail (vaultwarden.container): the sender, an address of the owner's domain.
+[[ "$(setting vaultwarden.env SMTP_FROM)" =~ ^[^@[:space:]]+@[a-z0-9.-]+$ ]] || die "SMTP_FROM in hosts/home/vaultwarden.env must be the vault's mail sender, like vault@<domain> (vaultwarden.env.example)"
 [[ "$send_origin" =~ ^https://[a-z0-9.-]+$ ]] || die "SEND_ORIGIN in hosts/home/vaultwarden.env must be https://<name> (vaultwarden.env.example)"
 home_host="$(host_of "$home_origin")"
 vault_host="$(host_of "$vault_origin")"
@@ -264,7 +266,7 @@ llama_action=start
 (cd "$host_dir/quadlet" && tar -c .) | remote 'tar -x -C ~/.config/containers/systemd --no-same-owner'
 (cd "$host_dir/systemd" && tar -c .) | remote 'tar -x -C ~/.config/systemd/user --no-same-owner'
 (cd "$host_dir/traefik" && tar -c traefik.yml dynamic.yml) | remote 'tar -x -C ~/.config/home/traefik --no-same-owner'
-(cd "$host_dir/send-filter" && tar -c haproxy.cfg) | remote 'tar -x -C ~/.config/home/send-filter --no-same-owner'
+(cd "$host_dir/send-filter" && tar -c haproxy.cfg share.html share.css share.js) | remote 'tar -x -C ~/.config/home/send-filter --no-same-owner'
 # The public Send page's tunnel: only with its token. Without it, its unit goes, so it does not start at boot.
 if [ -z "$tunnel_id" ]; then
   log "no hosts/home/secrets/cloudflare-tunnel-token: the public Send page's tunnel (cloudflared) is left out (RUNBOOK.md, \"Sharing from the vault (Send)\")"
@@ -395,6 +397,9 @@ share_code() { # share_code <method> <path> [form]: the HTTP status from Traefik
   remote "podman run --rm --network share '$curl_image' -sS -o /dev/null -w '%{http_code}' --max-time 10 -X '$1' -H 'Host: $send_host' ${3:+-H 'Content-Type: application/x-www-form-urlencoded' --data '$3'} 'http://traefik:8444$2'"
 }
 [ "$(share_code GET /api/config)" = 200 ] || die "the share entry point does not answer /api/config (journalctl --user -u traefik)"
+for p in / /share/landing.js "/?send"; do
+  [ "$(share_code GET "$p")" = 200 ] || die "the share entry point does not answer $p (journalctl --user -u send-filter)"
+done
 for p in /api/sync /admin /api/accounts/profile; do
   [ "$(share_code GET "$p")" = 404 ] || die "the share entry point does not refuse $p (hosts/home/traefik/dynamic.yml, the share-* routers)"
 done

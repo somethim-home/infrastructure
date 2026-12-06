@@ -29,11 +29,13 @@ http:
     # needs. Traefik answers 404 to every other path on this entry point: sign-in (/identity/... but the token
     # below), /api/accounts, ciphers, sync, admin, notifications, attachments and the rest of the API. Path segments
     # cannot start with a dot, so no `..`. ci/home-host.sh tests the list.
-    # The page: the web vault's index. A Send link is /#/send/<id>/<key>; the part after # stays in the browser.
-    share-page:
-      rule: "Host(`{{ (urlParse (env "SEND_ORIGIN")).hostname }}`) && Method(`GET`) && PathRegexp(`^/(index\\.html)?$`)"
+    # The page (/) and the landing page's script and style. send-filter answers / with a landing page (the visitor
+    # pastes a Send link or code; no sign-in page), and /?send with the web vault's own index: the landing page sends
+    # a Send link (/#/send/<id>/<key>; the part after # stays in the browser) there.
+    share-landing:
+      rule: "Host(`{{ (urlParse (env "SEND_ORIGIN")).hostname }}`) && Method(`GET`) && PathRegexp(`^/(share/landing\\.(js|css))?$`)"
       entryPoints: [share]
-      service: vaultwarden
+      service: send-filter
     # The web vault's code, translations, images and fonts, in their folders.
     share-assets:
       rule: "Host(`{{ (urlParse (env "SEND_ORIGIN")).hostname }}`) && Method(`GET`) && PathRegexp(`^/(app|locales|images|fonts)(/[A-Za-z0-9_-][A-Za-z0-9._-]*)+$`)"

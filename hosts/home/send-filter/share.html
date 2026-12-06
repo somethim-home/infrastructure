@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<!-- The landing page of the public Send page (https://share.<domain>/), served by send-filter (haproxy.cfg).
+     A Send link (/#/send/<id>/<key>) goes on to the web vault (share.js); else the visitor pastes the link or its
+     code here. No inline script or style, no external file: the page's CSP is 'self' only. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Open a shared item</title>
+<link rel="stylesheet" href="/share/landing.css">
+<script src="/share/landing.js" defer></script>
+</head>
+<body>
+<main class="card" id="landing">
+  <h1>Open a shared item</h1>
+  <p class="hint">Paste the link you received, or only its code (the part after <code>#/send/</code>).</p>
+  <form id="open-form" autocomplete="off" novalidate>
+    <label for="send-code">Link or code</label>
+    <input id="send-code" name="send-code" type="text" spellcheck="false" autocapitalize="off"
+           placeholder="https://…/#/send/… or abc123…/xyz789…" required>
+    <p class="error" id="send-error" role="alert" hidden>That is not a share link or code.</p>
+    <button type="submit">Open</button>
+  </form>
+</main>
+</body>
+</html>

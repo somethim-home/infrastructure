@@ -29,7 +29,12 @@ grep -q '^    address: "127.0.0.1:8082"$' "$t/traefik.yml" || fail "Traefik's pi
 # Networks: the apps only on internal ones (plus home-server's route out); Traefik on edge and its own route out.
 grep -q '^Internal=true$' "$q/edge.network" || fail "the edge network is not internal"
 [ "$(grep -h '^Network=' "$q/home-server.container" | sort | tr '\n' ' ')" = "Network=backend.network Network=edge.network Network=home.network Network=llama.network " ] || fail "home-server's networks are not edge, home, backend and llama"
-[ "$(grep -h '^Network=' "$q/vaultwarden.container")" = "Network=edge.network" ] || fail "vaultwarden is on a network besides edge"
+[ "$(grep -h '^Network=' "$q/vaultwarden.container" | sort | tr '\n' ' ')" = "Network=edge.network Network=vault-out.network " ] || fail "vaultwarden's networks are not edge and vault-out"
+! grep -q '^Internal=' "$q/vault-out.network" || fail "the vault-out network has no route out"
+grep -q '^Environment=DISABLE_ICON_DOWNLOAD=true$' "$q/vaultwarden.container" || fail "the vault fetches website icons"
+grep -q '^Environment=INVITATIONS_ALLOWED=true$' "$q/vaultwarden.container" || fail "the vault does not allow invitations"
+grep -q '^Environment=SMTP_PASSWORD_FILE=/run/secrets/' "$q/vaultwarden.container" || fail "the vault's SMTP password is not a mounted secret"
+grep -q '^SMTP_FROM=' "$root/hosts/home/vaultwarden.env.example" || fail "vaultwarden.env.example has no SMTP_FROM"
 [ "$(grep -h '^Network=' "$q/traefik.container" | sort | tr '\n' ' ')" = "Network=edge-out.network Network=edge.network Network=share.network " ] || fail "traefik's networks are not edge, edge-out and share"
 # on() <network>: the units on it, sorted, space separated.
 on() { grep -l "^Network=$1.network$" "$q"/*.container | xargs -n1 basename | sort | tr '\n' ' '; }
@@ -142,7 +147,8 @@ def allowed(method, path):
         if path in exact or any(re.search(x, path) for x in regex):
             return r["service"]
     return None
-send_paths = [("GET", "/"), ("GET", "/index.html"), ("GET", "/app/main.1176a28a68b7b4809391.js"),
+send_paths = [("GET", "/"), ("GET", "/share/landing.js"), ("GET", "/share/landing.css"),
+    ("GET", "/app/main.1176a28a68b7b4809391.js"),
     ("GET", "/locales/en/messages.json"), ("GET", "/images/icon-white.svg"), ("GET", "/fonts/bwi-font.woff2"),
     ("GET", "/styles.7b4e836b041b0b1d10ae.css"), ("GET", "/466839efc4da38d60ce3.module.wasm"),
     ("GET", "/css/vaultwarden.css"), ("GET", "/alive"), ("GET", "/api/config"),
@@ -157,13 +163,16 @@ refused = [("POST", "/identity/accounts/prelogin"), ("GET", "/identity/connect/t
     ("GET", "/api/config/x"), ("GET", "/app/../api/sync"), ("GET", "/images/.hidden"), ("GET", "/.well-known/x.json"),
     ("GET", "/vw_static/admin.js"), ("GET", "/sso-connector.html"), ("GET", "/connectors/webauthn.html"),
     ("GET", "/api/devices/knowndevice"), ("POST", "/api/sends/abc/access/file/x"), ("POST", "/api/sends/access/file/a/b"),
-    ("GET", "/alive/x"), ("POST", "/alive")]
+    ("GET", "/alive/x"), ("POST", "/alive"), ("GET", "/index.html"), ("POST", "/"), ("GET", "/share/other.js"),
+    ("GET", "/share/landing.html"), ("GET", "/send.html")]
 for m, p in send_paths:
     assert allowed(m, p), f"the Send page needs {m} {p}, the allow-list refuses it"
 for m, p in refused:
     assert not allowed(m, p), f"the allow-list lets {m} {p} through"
 assert allowed("POST", "/identity/connect/token") == "send-filter", "the token request bypasses send-filter"
 assert allowed("POST", "/api/sends/access/file/abc") == "send-filter", "the file request bypasses send-filter"
+for p in ["/", "/share/landing.js", "/share/landing.css"]:
+    assert allowed("GET", p) == "send-filter", f"GET {p} bypasses send-filter (the vault's sign-in page would show)"
 cfg = open(sys.argv[2]).read()
 def acl(name):
     return re.search(rf"^  acl {name} req\.body -m reg (-i )?(\S+)$", cfg, re.M)
@@ -182,6 +191,34 @@ for body in ["grant_type=password&username=a&password=b&client_id=web&scope=api"
     assert not passes(body), f"send-filter lets {body!r} through"
 EOF
 ok "the public Send page's allow-list passes the Send paths and refuses sign-in, sync, admin and the rest"
+# The landing page: no inline script or style (its CSP is 'self' only), its files on send-filter, and the link parser.
+sf="$root/hosts/home/send-filter"
+! grep -Eq '<script>|<script [^>]*>[^<]|<style|[[:space:]]style=|[[:space:]]on[a-z]+=' "$sf/share.html" || fail "share.html has an inline script, style or handler"
+grep -q "script-src 'self'; style-src 'self'" "$sf/haproxy.cfg" || fail "the landing page has no strict CSP"
+! grep -q 'unsafe-inline' "$sf/haproxy.cfg" || fail "the landing page's CSP allows inline code"
+for f in share.html share.js share.css; do grep -q "file /usr/local/etc/haproxy/$f " "$sf/haproxy.cfg" || fail "send-filter does not serve $f"; done
+grep -q 'if get landing !vault_query$' "$sf/haproxy.cfg" || fail "send-filter does not answer / with the landing page"
+grep -q '^  acl vault_query query -m str send$' "$sf/haproxy.cfg" || fail "send-filter does not answer /?send with the web vault"
+if command -v node >/dev/null; then
+  node -e '
+    const { sendTarget } = require(process.argv[1]);
+    const t = "/?send#/send/OfjweLuYShK2sG9EULJvhg/HBUi9yVcOnXjig4UXFiRFg";
+    const cases = [
+      ["https://share.example.org/#/send/OfjweLuYShK2sG9EULJvhg/HBUi9yVcOnXjig4UXFiRFg", t],
+      ["https://vault.example.org/#/send/OfjweLuYShK2sG9EULJvhg/HBUi9yVcOnXjig4UXFiRFg/", t],
+      ["  OfjweLuYShK2sG9EULJvhg/HBUi9yVcOnXjig4UXFiRFg\n", t],
+      ["/send/OfjweLuYShK2sG9EULJvhg/HBUi9yVcOnXjig4UXFiRFg", t],
+      ["", null], ["hello", null], ["OfjweLuYShK2sG9EULJvhg", null], ["a/b/c", null],
+      ["#/send/x/y\"><script>", null], ["javascript:alert(1)//x/y", null],
+    ];
+    for (const [input, want] of cases) {
+      const got = sendTarget(input);
+      if (got !== want) { console.error(`sendTarget(${JSON.stringify(input)}) = ${got}, want ${want}`); process.exit(1); }
+    }' "$sf/share.js" || fail "the landing page reads a Send link or code wrongly"
+  ok "the landing page: no inline code, a strict CSP, and it reads a Send link or its code"
+else
+  echo "skip the landing page's link parser: node is not installed"
+fi
 
 gen=/usr/lib/systemd/system-generators/podman-system-generator
 if [ -x "$gen" ]; then
@@ -230,6 +267,10 @@ if bash "$work/r/scripts/deploy-home.sh" --check >/dev/null 2>&1; then fail "--c
 { cat "$work/vw.env"; sed -n 's/^DOMAIN=/SEND_ORIGIN=/p' "$work/vw.env"; } >"$work/r/hosts/home/vaultwarden.env"
 if bash "$work/r/scripts/deploy-home.sh" --check >/dev/null 2>&1; then fail "--check passed with the vault's name as SEND_ORIGIN"; fi
 cp "$work/vw.env" "$work/r/hosts/home/vaultwarden.env"
+# The vault's mail needs its sender.
+grep -v '^SMTP_FROM=' "$work/vw.env" >"$work/r/hosts/home/vaultwarden.env"
+if bash "$work/r/scripts/deploy-home.sh" --check >/dev/null 2>&1; then fail "--check passed without SMTP_FROM"; fi
+cp "$work/vw.env" "$work/r/hosts/home/vaultwarden.env"
 # The tunnel's token is optional; one that is no Cloudflare Tunnel token is refused.
 printf 'not-a-token' >"$work/r/hosts/home/secrets/cloudflare-tunnel-token"
 if bash "$work/r/scripts/deploy-home.sh" --check >/dev/null 2>&1; then fail "--check passed with a bad tunnel token"; fi
@@ -252,4 +293,4 @@ sed -i 's|^HOME_MONITOR_PATH=.*|HOME_MONITOR_PATH=monitor|' "$work/r/hosts/home/
 if bash "$work/r/scripts/deploy-home.sh" --check >/dev/null 2>&1; then fail "--check passed with a monitor path that is not /<part>"; fi
 cp "$work/home.env" "$work/r/hosts/home/home.env"
 bash "$work/r/scripts/deploy-home.sh" --check >/dev/null 2>&1 || fail "--check fails after the settings are put back"
-ok "deploy-home.sh --check refuses one name for two apps, tailnet names, a missing or reused SEND_ORIGIN, a bad tunnel token, llama-server's ports apart, a model without its sha256 or pin and a bad monitor path"
+ok "deploy-home.sh --check refuses one name for two apps, tailnet names, a missing or reused SEND_ORIGIN, no SMTP_FROM, a bad tunnel token, llama-server's ports apart, a model without its sha256 or pin and a bad monitor path"
