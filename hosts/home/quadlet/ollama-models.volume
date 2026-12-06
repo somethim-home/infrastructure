@@ -1,0 +1,6 @@
+# Ollama's models and its key (/ollama/.ollama). Not backed up: the pulled models come again with `ollama pull`; the
+# custom `mail-sorter` has its own copy on the media disk (RUNBOOK.md, "Ollama").
+[Volume]
+VolumeName=ollama-models
+User=65532
+Group=65532

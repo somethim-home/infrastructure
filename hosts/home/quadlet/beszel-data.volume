@@ -1,0 +1,5 @@
+# The monitor hub's database (systems, history, the owner's login). Not backed up: a lost one starts again empty.
+[Volume]
+VolumeName=beszel-data
+User=65532
+Group=65532

@@ -6,6 +6,7 @@
 #   bash ci/home-host.sh
 #
 # Prints "ok   ..." per case and stops with "FAIL ..." on the first failure.
+# shellcheck disable=SC2016 # backticks of Traefik rules, not shell
 set -euo pipefail
 export LC_ALL=C # sort as bytes
 
@@ -26,13 +27,44 @@ grep -q '^    address: ":8443"$' "$t/traefik.yml" || fail "Traefik's websecure e
 grep -q '^    address: "127.0.0.1:8082"$' "$t/traefik.yml" || fail "Traefik's ping is not on the container's loopback"
 # Networks: the apps only on internal ones (plus home-server's route out); Traefik on edge and its own route out.
 grep -q '^Internal=true$' "$q/edge.network" || fail "the edge network is not internal"
-[ "$(grep -h '^Network=' "$q/home-server.container" | sort | tr '\n' ' ')" = "Network=backend.network Network=edge.network Network=home.network " ] || fail "home-server's networks are not edge, home and backend"
+[ "$(grep -h '^Network=' "$q/home-server.container" | sort | tr '\n' ' ')" = "Network=backend.network Network=edge.network Network=home.network Network=ollama.network " ] || fail "home-server's networks are not edge, home, backend and ollama"
 [ "$(grep -h '^Network=' "$q/vaultwarden.container")" = "Network=edge.network" ] || fail "vaultwarden is on a network besides edge"
 [ "$(grep -h '^Network=' "$q/traefik.container" | sort | tr '\n' ' ')" = "Network=edge-out.network Network=edge.network " ] || fail "traefik's networks are not edge and edge-out"
+# on() <network>: the units on it, sorted, space separated.
+on() { grep -l "^Network=$1.network$" "$q"/*.container | xargs -n1 basename | sort | tr '\n' ' '; }
+# Ollama has no authentication: on the internal ollama network with home-server alone, its own route out, no route in Traefik.
+grep -q '^Internal=true$' "$q/ollama.network" || fail "the ollama network is not internal"
+[ "$(grep -h '^Network=' "$q/ollama.container" | sort | tr '\n' ' ')" = "Network=ollama-out.network Network=ollama.network " ] || fail "ollama's networks are not ollama and ollama-out"
+[ "$(on ollama)" = "home-server.container ollama.container " ] || fail "a unit besides home-server and ollama is on the ollama network"
+[ "$(on ollama-out)" = "ollama.container " ] || fail "a unit besides ollama is on ollama-out"
+! grep -v '^ *#' "$t/dynamic.yml" | grep -qi 'ollama' || fail "dynamic.yml has a route to Ollama"
+grep -q '^AddDevice=nvidia.com/gpu=all$' "$q/ollama.container" || fail "ollama has no GPU through CDI"
+grep -q '^Volume=ollama-models.volume:' "$q/ollama.container" || fail "ollama's models are not in the ollama-models volume"
+grep -q '^HOME_OLLAMA_URL=http://ollama:' "$root/hosts/home/home.env.example" || fail "home.env.example does not point home-server at ollama"
+# Snowflake: alone on its own network (with a route out), no network in common with any other unit; locked down.
+[ "$(grep -h '^Network=' "$q/snowflake.container")" = "Network=snowflake.network" ] || fail "snowflake is on a network besides its own"
+[ "$(on snowflake)" = "snowflake.container " ] || fail "a unit besides snowflake is on the snowflake network"
+! grep -q '^Internal=' "$q/snowflake.network" || fail "the snowflake network has no route out"
+for k in ReadOnly=true DropCapability=ALL NoNewPrivileges=true 'Memory=[0-9]'; do
+  grep -q "^$k" "$q/snowflake.container" || fail "snowflake lacks $k"
+done
+# The monitor: the hub on edge (Traefik) and beszel, the agent on beszel and beszel-socket, the proxy alone with it;
+# all internal, no route out. The path route comes from HOME_MONITOR_PATH; the socket is mounted read-only.
+for n in beszel beszel-socket; do grep -q '^Internal=true$' "$q/$n.network" || fail "the $n network is not internal"; done
+[ "$(grep -h '^Network=' "$q/beszel.container" | sort | tr '\n' ' ')" = "Network=beszel.network Network=edge.network " ] || fail "the monitor hub's networks are not edge and beszel"
+[ "$(grep -h '^Network=' "$q/beszel-agent.container" | sort | tr '\n' ' ')" = "Network=beszel-socket.network Network=beszel.network " ] || fail "the monitor agent's networks are not beszel and beszel-socket"
+[ "$(on beszel)" = "beszel-agent.container beszel-pair.container beszel.container " ] || fail "a unit besides the monitor's is on the beszel network"
+[ "$(on beszel-socket)" = "beszel-agent.container beszel-socket-proxy.container " ] || fail "a unit besides the agent and its proxy is on beszel-socket"
+grep -q '^Volume=%t/podman/podman.sock:/var/run/docker.sock:ro$' "$q/beszel-socket-proxy.container" || fail "the Podman socket is not mounted read-only into the proxy only"
+grep -q 'allowGET=' "$q/beszel-socket-proxy.container" || fail "the socket proxy allows no reads"
+! grep -q 'allow\(POST\|PUT\|DELETE\|PATCH\|HEAD\)=' "$q/beszel-socket-proxy.container" || fail "the socket proxy allows more than reads"
+grep -qF 'PathPrefix(`{{ env "HOME_MONITOR_PATH" }}`)' "$t/dynamic.yml" || fail "dynamic.yml does not take the monitor's path from HOME_MONITOR_PATH"
+grep -q '^Environment=DISABLE_SSH=true$' "$q/beszel-agent.container" || fail "the monitor agent listens for SSH"
 # Traefik: pinned, no dashboard or API, no container socket, routes from the file provider only.
 grep -hq '^Image=docker.io/library/traefik:v3[.0-9]*@sha256:[0-9a-f]\{64\}$' "$q/traefik.container" || fail "traefik is not v3 pinned by digest"
 ! grep -v '^ *#' "$t/traefik.yml" | grep -Eq '^(api|accessLog):|dashboard|insecure|docker|podman' || fail "Traefik has its API, dashboard, access log or a container provider on"
-! grep -qF -e podman.sock -e docker.sock "$q"/*.container || fail "a unit mounts a container socket"
+# A container socket: only Beszel's read-only proxy mounts one (checked below).
+[ "$(grep -l '^Volume=.*\(podman\|docker\)\.sock' "$q"/*.container | xargs -n1 basename)" = "beszel-socket-proxy.container" ] || fail "a unit besides beszel-socket-proxy mounts a container socket"
 grep -q 'sec@file' "$t/traefik.yml" || fail "the sec headers middleware is not on the entry point"
 grep -q 'contentTypeNosniff: true' "$t/dynamic.yml" || fail "the sec middleware does not stop MIME sniffing"
 grep -q 'env "HOME_PUBLIC_ORIGIN"' "$t/dynamic.yml" || fail "dynamic.yml does not take Home's name from HOME_PUBLIC_ORIGIN"
@@ -46,6 +78,9 @@ grep -q '^Internal=true$' "$q/backend.network" || fail "the backend network is n
 grep -hq '^Image=docker.io/library/postgres:18[.0-9]*-alpine@sha256:[0-9a-f]\{64\}$' "$q/postgres.container" || fail "postgres is not 18.x pinned by digest"
 grep -hq '^Image=docker.io/valkey/valkey:[0-9.]*-alpine@sha256:[0-9a-f]\{64\}$' "$q/valkey.container" || fail "valkey is not pinned by digest"
 grep -hq '^Image=docker.io/vaultwarden/server:[0-9.]*-alpine@sha256:[0-9a-f]\{64\}$' "$q/vaultwarden.container" || fail "vaultwarden is not pinned by digest"
+for u in "$q"/*.container; do
+  grep -q '^Image=.*:[^:@]*@sha256:[0-9a-f]\{64\}$' "$u" || [ "$(basename "$u")" = home-server.container ] || fail "$(basename "$u") is not pinned by digest"
+done
 grep -q '^Environment=SIGNUPS_ALLOWED=false$' "$q/vaultwarden.container" || fail "the vault lets anyone sign up"
 # No password in a unit or in the example settings.
 ! grep -Eqi '(PASSWORD|KEY|TOKEN)=[^ ]' "$q"/*.container "$root/hosts/home/"*.env.example "$t"/* ||
@@ -62,11 +97,11 @@ if [ -x "$gen" ]; then
   mkdir "$work/units/traefik.container.d" && sed 's/TAILNET_IP/100.64.0.1/' "$t/publish.conf" >"$work/units/traefik.container.d/publish.conf"
   QUADLET_UNIT_DIRS="$work/units" "$gen" --user --dryrun >"$work/q.log" 2>&1 || { cat "$work/q.log"; fail "Quadlet rejects the units"; }
   ! grep -q '^quadlet-generator.*\(Warning\|Error\)' "$work/q.log" || { cat "$work/q.log"; fail "Quadlet warns about the units"; }
-  for s in home-server postgres valkey postgres-backup vaultwarden traefik; do grep -q -- "---$s.service---" "$work/q.log" || fail "no $s.service generated"; done
+  for s in home-server postgres valkey postgres-backup vaultwarden traefik ollama snowflake beszel beszel-pair beszel-agent beszel-socket-proxy; do grep -q -- "---$s.service---" "$work/q.log" || fail "no $s.service generated"; done
   grep -q 'HOME_TMDB_READ_TOKEN_FILE' "$work/q.log" || fail "the TMDB drop-in did not merge"
   grep -q -- '--publish 100.64.0.1:443:8443' "$work/q.log" || fail "Traefik's publish drop-in did not merge"
   [ "$(grep -c -- '--publish' "$work/q.log")" = 1 ] || fail "a service besides traefik publishes a port"
-  ok "Quadlet generates the six services; only traefik publishes"
+  ok "Quadlet generates the twelve services; only traefik publishes"
 else
   echo "skip Quadlet dry run: $gen is not installed"
 fi
@@ -76,13 +111,15 @@ mkdir -p "$work/r/scripts" "$work/r/hosts/home/secrets"
 cp "$root/scripts/deploy-home.sh" "$work/r/scripts/"
 cp -r "$q" "$work/r/hosts/home/quadlet"
 cp -r "$t" "$work/r/hosts/home/traefik"
+cp -r "$root/hosts/home/beszel" "$work/r/hosts/home/beszel"
 sed -e 's/example-tailnet/mytailnet/' -e 's/example\.com/mydomain.org/' "$root/hosts/home/home.env.example" >"$work/r/hosts/home/home.env"
 cp "$root/hosts/home/vaultwarden.env.example" "$work/r/hosts/home/vaultwarden.env"
+cp "$root/hosts/home/ollama.env.example" "$work/r/hosts/home/ollama.env"
 if bash "$work/r/scripts/deploy-home.sh" --check >/dev/null 2>&1; then fail "--check passed without secrets"; fi
 printf 'smtp-pass-123456' >"$work/r/hosts/home/secrets/smtp-password"
 printf 'cf-token-throwaway-123456' >"$work/r/hosts/home/secrets/cloudflare-dns-token"
 bash "$work/r/scripts/deploy-home.sh" --init-secrets --check >"$work/c.log" 2>&1 || { cat "$work/c.log"; fail "--init-secrets --check failed"; }
-for f in secret-key data-key postgres-password valkey-password; do [ -s "$work/r/hosts/home/secrets/$f" ] || fail "$f was not made"; done
+for f in secret-key data-key postgres-password valkey-password beszel-password beszel-agent-token; do [ -s "$work/r/hosts/home/secrets/$f" ] || fail "$f was not made"; done
 [ "$(stat -c %a "$work/r/hosts/home/secrets/data-key")" = 600 ] || fail "a secret is not 0600"
 ! grep -rqF "$(cat "$work/r/hosts/home/secrets/postgres-password")" "$work/c.log" || fail "a secret reached the output"
 ok "deploy-home.sh --check, --init-secrets, and no secret in the output"
@@ -93,4 +130,13 @@ if bash "$work/r/scripts/deploy-home.sh" --check >/dev/null 2>&1; then fail "--c
 printf 'DOMAIN=https://home.mytailnet.ts.net\n' >"$work/r/hosts/home/vaultwarden.env"
 if bash "$work/r/scripts/deploy-home.sh" --check >/dev/null 2>&1; then fail "--check passed with a tailnet name"; fi
 cp "$work/vw.env" "$work/r/hosts/home/vaultwarden.env"
-ok "deploy-home.sh --check refuses one name for two apps, and tailnet names"
+# Ollama's port in two places must agree; the monitor's path is one path part.
+cp "$work/r/hosts/home/home.env" "$work/home.env"
+sed -i 's|^HOME_OLLAMA_URL=.*|HOME_OLLAMA_URL=http://ollama:1|' "$work/r/hosts/home/home.env"
+if bash "$work/r/scripts/deploy-home.sh" --check >/dev/null 2>&1; then fail "--check passed with HOME_OLLAMA_URL on another port than OLLAMA_HOST"; fi
+cp "$work/home.env" "$work/r/hosts/home/home.env"
+sed -i 's|^HOME_MONITOR_PATH=.*|HOME_MONITOR_PATH=monitor|' "$work/r/hosts/home/home.env"
+if bash "$work/r/scripts/deploy-home.sh" --check >/dev/null 2>&1; then fail "--check passed with a monitor path that is not /<part>"; fi
+cp "$work/home.env" "$work/r/hosts/home/home.env"
+bash "$work/r/scripts/deploy-home.sh" --check >/dev/null 2>&1 || fail "--check fails after the settings are put back"
+ok "deploy-home.sh --check refuses one name for two apps, tailnet names, Ollama's ports apart and a bad monitor path"

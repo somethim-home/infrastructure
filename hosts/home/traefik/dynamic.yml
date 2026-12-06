@@ -3,6 +3,8 @@
 # own settings in Traefik's environment (traefik.container), so each is set once, in the ignored files:
 #   HOME_PUBLIC_ORIGIN (hosts/home/home.env)        -> home-server
 #   DOMAIN             (hosts/home/vaultwarden.env)  -> vaultwarden
+# and the monitor is a path of Home's name: HOME_MONITOR_PATH (home.env) -> beszel, at HOME_MONITOR_HUB_URL.
+# Ollama has no route here, on purpose: it has no authentication, and only home-server reaches it.
 http:
   routers:
     home:
@@ -13,7 +15,17 @@ http:
       rule: "Host(`{{ (urlParse (env "DOMAIN")).hostname }}`)"
       entryPoints: [websecure]
       service: vaultwarden
+    # Home's name and the path: the longer rule wins over `home`. The hub's pages know the path (BESZEL_HUB_APP_URL);
+    # the hub itself serves from /, so the path is stripped. Beszel's own login guards it (no forward authentication).
+    monitor:
+      rule: "Host(`{{ (urlParse (env "HOME_PUBLIC_ORIGIN")).hostname }}`) && PathPrefix(`{{ env "HOME_MONITOR_PATH" }}`)"
+      entryPoints: [websecure]
+      middlewares: [monitor-path]
+      service: beszel
   middlewares:
+    monitor-path:
+      stripPrefix:
+        prefixes: ["{{ env "HOME_MONITOR_PATH" }}"]
     # As in the work projects: no MIME sniffing, no server banners; HSTS, since the names are HTTPS only.
     sec:
       headers:
@@ -33,6 +45,10 @@ http:
       loadBalancer:
         servers:
           - url: "http://vaultwarden:80"
+    beszel:
+      loadBalancer:
+        servers:
+          - url: "{{ env "HOME_MONITOR_HUB_URL" }}"
 tls:
   options:
     default:

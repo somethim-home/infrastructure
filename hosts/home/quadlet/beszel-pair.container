@@ -1,0 +1,30 @@
+# One-shot, after the hub is healthy: signs in as the owner, makes the agent's token (`beszel-agent-token`) the owner's
+# permanent universal token, so the agent is added on its first connection, and writes the hub's public key into the
+# agent's volume. Prints no secret. The script: hosts/home/beszel/pair.sh. curl 8.22.0, pinned by digest.
+[Unit]
+Description=Pair the Beszel agent with its hub
+Requires=beszel.service
+After=beszel.service
+
+[Container]
+ContainerName=beszel-pair
+Image=docker.io/curlimages/curl:8.22.0@sha256:58adaa4e8dca9c988bae2aba4ab3434a0bb2da16bbe3f92dec39ec7785166777
+Network=beszel.network
+User=65532:65532
+ReadOnly=true
+DropCapability=ALL
+NoNewPrivileges=true
+Memory=32m
+Tmpfs=/tmp
+Volume=beszel-agent-data.volume:/agent
+Volume=%h/.config/home/beszel/pair.sh:/pair.sh:ro,z
+# HUB_URL and BESZEL_HUB_USER_EMAIL.
+EnvironmentFile=%h/.config/home/beszel.env
+Secret=beszel-password,type=env,target=OWNER_PASSWORD
+Secret=beszel-agent-token,type=env,target=AGENT_TOKEN
+Exec=sh /pair.sh
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=300

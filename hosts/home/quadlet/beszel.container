@@ -1,0 +1,44 @@
+# Beszel, the server monitor (CPU, memory, disks, temperatures, the GPU and each container, with history). Publishes no
+# port and has no route out: on the internal `edge` network, where Traefik serves it as https://<Home's name>/monitor
+# (HOME_MONITOR_PATH), and on the internal `beszel` network, where its agent dials it. Beszel's own login guards it:
+# the stack has no forward authentication yet (RUNBOOK.md, "Server monitor"). The owner's login is made from
+# BESZEL_HUB_USER_EMAIL and the `beszel-password` secret on the first start. ~/.config/home/beszel.env is written by
+# scripts/deploy-home.sh from home.env. 0.21.0, pinned by the multi-arch index digest; move it by hand.
+[Unit]
+Description=Beszel hub (server monitor)
+Wants=network-online.target
+After=network-online.target
+
+[Container]
+ContainerName=beszel
+Image=docker.io/henrygd/beszel:0.21.0@sha256:6b39a8b64f9b15d00a25e7683e31a93c46161182a54f62713525107064e10599
+Network=edge.network
+Network=beszel.network
+User=65532:65532
+ReadOnly=true
+DropCapability=ALL
+NoNewPrivileges=true
+Memory=192m
+Environment=GOMEMLIMIT=160MiB
+Tmpfs=/tmp
+Volume=beszel-data.volume:/beszel_data
+# BESZEL_HUB_APP_URL (Home's name and the path: the hub serves its pages under the path) and BESZEL_HUB_USER_EMAIL.
+EnvironmentFile=%h/.config/home/beszel.env
+Secret=beszel-password,type=env,target=BESZEL_HUB_USER_PASSWORD
+# No route out: no update checks.
+Environment=BESZEL_HUB_CHECK_UPDATES=false
+# 8090: Beszel's own port, as in HOME_MONITOR_HUB_URL.
+HealthCmd=["/beszel", "health", "--url", "http://127.0.0.1:8090"]
+HealthInterval=30s
+HealthTimeout=5s
+HealthStartPeriod=20s
+HealthRetries=3
+Notify=healthy
+
+[Service]
+Restart=always
+RestartSec=5
+TimeoutStartSec=600
+
+[Install]
+WantedBy=default.target

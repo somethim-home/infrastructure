@@ -1,0 +1,31 @@
+# Tor's standalone Snowflake proxy: it relays up to 10 censored users at once to Tor's Snowflake bridge over WebRTC.
+# It is not a Tor relay or exit. It only makes outgoing connections (the broker, the users, the bridge), so it
+# publishes no port, needs no port forward and has no Traefik route. Alone on its own network (snowflake.network),
+# with no network in common with any other unit (RUNBOOK.md, "Snowflake proxy"). v2.15.1, pinned by the multi-arch index
+# digest; move it by hand.
+[Unit]
+Description=Tor Snowflake proxy
+Wants=network-online.target
+After=network-online.target
+
+[Container]
+ContainerName=snowflake
+Image=containers.torproject.org/tpo/anti-censorship/pluggable-transports/snowflake:v2.15.1@sha256:a040427f567692d1ffd23a99f419f7e7b4557ff6c9555dedea35702affd996ae
+Network=snowflake.network
+User=64999:64999
+ReadOnly=true
+DropCapability=ALL
+NoNewPrivileges=true
+Memory=384m
+PidsLimit=256
+Tmpfs=/tmp:size=16m
+# 10 users at once; a summary (connections, traffic) in the journal every hour.
+Exec=-capacity 10 -summary-interval 1h
+
+[Service]
+Restart=always
+RestartSec=5
+TimeoutStartSec=300
+
+[Install]
+WantedBy=default.target

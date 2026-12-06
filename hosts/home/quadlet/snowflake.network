@@ -1,0 +1,4 @@
+# The Snowflake proxy's route out (the broker, WebRTC to the users, Tor's bridge). Nothing else is on it, and nothing is
+# published on it: the proxy only makes outgoing connections (RUNBOOK.md, "Snowflake proxy").
+[Network]
+NetworkName=snowflake

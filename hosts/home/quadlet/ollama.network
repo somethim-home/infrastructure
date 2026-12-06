@@ -1,0 +1,5 @@
+# Ollama's network: home-server and ollama only. Internal: no route out of it and nothing published from it. Ollama
+# has no authentication, so only home-server reaches it (HOME_OLLAMA_URL in home.env); Traefik has no route to it.
+[Network]
+NetworkName=ollama
+Internal=true

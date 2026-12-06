@@ -16,9 +16,11 @@ Image=ghcr.io/somethim-home/home-server:latest
 # container does not come up healthy.
 AutoUpdate=registry
 # edge: Traefik, internal. home: a route out (mail, TMDB, Gutenberg). backend: postgres and valkey, internal.
+# ollama: Ollama (HOME_OLLAMA_URL), internal.
 Network=edge.network
 Network=home.network
 Network=backend.network
+Network=ollama.network
 
 # The container's 65532 is the host user (core), so the media folders it writes belong to core
 # and need no group or ACL. Uncomment nothing else: the root is read-only, no capabilities.

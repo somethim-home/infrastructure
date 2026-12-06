@@ -1,0 +1,5 @@
+# The monitor agent's state and the hub's public key (hub.pub, written by beszel-pair).
+[Volume]
+VolumeName=beszel-agent-data
+User=65532
+Group=65532

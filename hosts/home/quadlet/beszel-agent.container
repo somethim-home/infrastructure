@@ -1,0 +1,52 @@
+# The monitor's agent: the host's CPU, memory and temperatures (/proc and /sys), the SSD (its own root), the media disk
+# (an empty folder of it, read-only: the agent only asks for its size), the GPU (NVML, CDI) and each container's use
+# through beszel-socket-proxy (four read-only Podman calls). It dials the hub over the internal `beszel` network
+# (TOKEN, KEY_FILE from beszel-pair). No SSH listener, no host network, no route out: the host's own network totals are
+# not shown, only each container's. 0.21.0 (the NVIDIA image), pinned by the multi-arch index digest; move it by hand.
+[Unit]
+Description=Beszel agent (server monitor)
+Requires=beszel-pair.service beszel-socket-proxy.service
+After=beszel-pair.service beszel-socket-proxy.service
+
+[Container]
+ContainerName=beszel-agent
+Image=docker.io/henrygd/beszel-agent-nvidia:0.21.0@sha256:07554f812db9553fb6e84aff0cd9f02c8797b4f705eb94292c1e7f23a24789e7
+Network=beszel.network
+Network=beszel-socket.network
+User=65532:65532
+ReadOnly=true
+DropCapability=ALL
+NoNewPrivileges=true
+Memory=128m
+Environment=GOMEMLIMIT=96MiB
+Tmpfs=/tmp
+# The GPU and the media disk carry no container labels, as for home-server.
+SecurityLabelDisable=true
+Volume=beszel-agent-data.volume:/var/lib/beszel-agent
+Volume=/var/srv/media/.beszel:/extra-filesystems/media:ro
+AddDevice=nvidia.com/gpu=all
+Environment=NVIDIA_DRIVER_CAPABILITIES=utility
+# HUB_URL (HOME_MONITOR_HUB_URL).
+EnvironmentFile=%h/.config/home/beszel.env
+Secret=beszel-agent-token,type=env,target=TOKEN
+Environment=KEY_FILE=/var/lib/beszel-agent/hub.pub
+Environment=DATA_DIR=/var/lib/beszel-agent
+Environment=DISABLE_SSH=true
+Environment=SYSTEM_NAME=home
+Environment=DOCKER_HOST=tcp://beszel-socket-proxy:2375
+# No image update checks (they would ask registries and the proxy for image details).
+Environment=DOCKER_IMAGE_CHECK=false
+HealthCmd=["/agent", "health"]
+HealthInterval=60s
+HealthTimeout=5s
+HealthStartPeriod=20s
+HealthRetries=3
+Notify=healthy
+
+[Service]
+Restart=always
+RestartSec=5
+TimeoutStartSec=600
+
+[Install]
+WantedBy=default.target

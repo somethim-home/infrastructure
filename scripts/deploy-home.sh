@@ -42,8 +42,8 @@ remote() { ssh "${ssh_opts[@]}" "$target" "$@"; }
 
 # Secrets: file in hosts/home/secrets/ -> podman secret. Required unless marked optional;
 # "gen" ones are made by --init-secrets (hex, so they fit a URL).
-generated=(secret-key data-key postgres-password valkey-password)
-required=(secret-key data-key smtp-password postgres-password valkey-password cloudflare-dns-token)
+generated=(secret-key data-key postgres-password valkey-password beszel-password beszel-agent-token)
+required=(secret-key data-key smtp-password postgres-password valkey-password cloudflare-dns-token beszel-password beszel-agent-token)
 # Traefik's published port: the template's TAILNET_IP becomes the host's `tailscale ip -4`.
 publish_conf="$host_dir/traefik/publish.conf"
 tailnet_ip_mark=TAILNET_IP
@@ -70,6 +70,7 @@ fi
 [ -f "$host_dir/home.env" ] || die "hosts/home/home.env is missing (copy home.env.example and edit it)"
 grep -q 'example\.com\|example-tailnet' "$host_dir/home.env" && die "hosts/home/home.env still holds example values"
 [ -f "$host_dir/vaultwarden.env" ] || die "hosts/home/vaultwarden.env is missing (copy vaultwarden.env.example)"
+[ -f "$host_dir/ollama.env" ] || die "hosts/home/ollama.env is missing (copy ollama.env.example)"
 # The app names, each set once: Home's public origin and the vault's DOMAIN. Traefik routes them, the DNS step
 # points them at the host.
 setting() { sed -n "s/^$2=//p" "$host_dir/$1" | tail -n 1; }
@@ -82,6 +83,19 @@ home_host="$(host_of "$home_origin")"
 vault_host="$(host_of "$vault_origin")"
 [ "$home_host" != "$vault_host" ] || die "Home and the vault need two different names (HOME_PUBLIC_ORIGIN, DOMAIN)"
 case "$home_host$vault_host" in *.ts.net*) die "the app names are tailnet names; they are names under your domain now (RUNBOOK.md, \"The entry point\")" ;; esac
+# Ollama: home-server finds it at HOME_OLLAMA_URL; Ollama listens on OLLAMA_HOST. One port, set in both.
+port_of() { local u="${1%/}"; [[ "$u" =~ :([0-9]+)$ ]] && printf '%s' "${BASH_REMATCH[1]}"; } # ...:<port>[/] -> port
+ollama_url="$(setting home.env HOME_OLLAMA_URL)"
+ollama_port="$(port_of "$(setting ollama.env OLLAMA_HOST)")" || die "OLLAMA_HOST in hosts/home/ollama.env must end in :<port>"
+[ "$(port_of "$ollama_url")" = "$ollama_port" ] || die "HOME_OLLAMA_URL in hosts/home/home.env must be http://ollama:$ollama_port (OLLAMA_HOST's port)"
+# The monitor (Beszel): a path of Home's name. The hub's settings (beszel.env) are made from home.env here.
+monitor_path="$(setting home.env HOME_MONITOR_PATH)"
+monitor_hub_url="$(setting home.env HOME_MONITOR_HUB_URL)"
+[[ "$monitor_path" =~ ^/[a-z0-9-]+$ ]] || die "HOME_MONITOR_PATH in hosts/home/home.env must be one path part, like /monitor"
+case "$monitor_hub_url" in http://?*) ;; *) die "HOME_MONITOR_HUB_URL in hosts/home/home.env must be http://<container>:<port>" ;; esac
+beszel_env() { # the hub's, the pairing job's and the agent's settings; no secret
+  printf 'BESZEL_HUB_APP_URL=%s\nBESZEL_HUB_USER_EMAIL=%s\nHUB_URL=%s\n' "${home_origin%/}$monitor_path" "$(setting home.env HOME_OWNER_EMAIL)" "$monitor_hub_url"
+}
 for name in "${required[@]}"; do
   [ -s "$secrets_dir/$name" ] || die "hosts/home/secrets/$name is missing or empty (./scripts/deploy-home.sh --init-secrets makes all but smtp-password and cloudflare-dns-token)"
 done
@@ -121,13 +135,15 @@ secret_value() {
     home-smtp-password) cat "$secrets_dir/smtp-password" ;;
     home-tmdb-read-token) cat "$secrets_dir/tmdb-read-token" ;;
     cloudflare-dns-token) cat "$secrets_dir/cloudflare-dns-token" ;;
+    beszel-password) cat "$secrets_dir/beszel-password" ;;
+    beszel-agent-token) cat "$secrets_dir/beszel-agent-token" ;;
     postgres-password) cat "$secrets_dir/postgres-password" ;;
     valkey-password) cat "$secrets_dir/valkey-password" ;;
     home-database-url) printf 'postgres://home:%s@postgres:5432/home' "$(cat "$secrets_dir/postgres-password")" ;;
     home-valkey-url) printf 'redis://:%s@valkey:6379/0' "$(cat "$secrets_dir/valkey-password")" ;;
   esac
 }
-secret_names=(home-secret-key home-data-key home-smtp-password postgres-password valkey-password home-database-url home-valkey-url cloudflare-dns-token)
+secret_names=(home-secret-key home-data-key home-smtp-password postgres-password valkey-password home-database-url home-valkey-url cloudflare-dns-token beszel-password beszel-agent-token)
 [ -s "$secrets_dir/tmdb-read-token" ] && secret_names+=(home-tmdb-read-token)
 
 digest() { # a salted digest of one secret's value, stored on the host to see what changed
@@ -152,11 +168,12 @@ tailnet_ip="$(remote 'tailscale ip -4' | head -n 1)"
 if remote 'tailscale serve status 2>/dev/null' | grep -q 'proxy'; then
   die "tailscale serve is still on: run sudo tailscale serve reset on the host (Traefik is the entry point now)"
 fi
-remote 'mkdir -p ~/.config/containers/systemd/home-server.container.d ~/.config/containers/systemd/traefik.container.d ~/.config/home/traefik ~/.config/home ~/.config/systemd/user && chmod 700 ~/.config/home'
+remote 'mkdir -p ~/.config/containers/systemd/home-server.container.d ~/.config/containers/systemd/traefik.container.d ~/.config/home/traefik ~/.config/home/beszel ~/.config/home ~/.config/systemd/user && chmod 700 ~/.config/home'
 for d in movies shows; do
   remote "test -d /var/srv/media/$d" || die "/var/srv/media/$d does not exist (is the media disk mounted at /var/srv/media?)"
 done
-remote 'mkdir -p /var/srv/media/home-books /var/srv/media/backups/postgres'
+# .beszel: an empty folder of the media disk, so the monitor agent sees the disk's size and nothing on it.
+remote 'mkdir -p /var/srv/media/home-books /var/srv/media/backups/postgres /var/srv/media/.beszel'
 remote 'test -w /var/srv/media/movies && test -w /var/srv/media/home-books && test -w /var/srv/media/backups/postgres' ||
   log "WARNING: the user cannot write /var/srv/media/movies, home-books or backups/postgres; sudo chown -R \$USER ... (Cinema uploads and the dumps need it)"
 
@@ -194,7 +211,7 @@ else
 fi
 
 log "units and settings"
-units_hash="$(cd "$host_dir" && { cat quadlet/* systemd/* traefik/* home.env vaultwarden.env quadlet-optional/tmdb.conf; echo "$tailnet_ip"; } | sha256sum | cut -d' ' -f1)"
+units_hash="$(cd "$host_dir" && { cat quadlet/* systemd/* traefik/* beszel/* home.env vaultwarden.env ollama.env quadlet-optional/tmdb.conf; echo "$tailnet_ip"; } | sha256sum | cut -d' ' -f1)"
 note units "$units_hash"
 if [ "$(old units)" != "$units_hash" ]; then changed=1; fi
 (cd "$host_dir/quadlet" && tar -c .) | remote 'tar -x -C ~/.config/containers/systemd --no-same-owner'
@@ -203,6 +220,9 @@ if [ "$(old units)" != "$units_hash" ]; then changed=1; fi
 sed "s/$tailnet_ip_mark/$tailnet_ip/" "$publish_conf" | remote 'cat > ~/.config/containers/systemd/traefik.container.d/publish.conf'
 remote 'cat > ~/.config/home/home.env && chmod 600 ~/.config/home/home.env' <"$host_dir/home.env"
 remote 'cat > ~/.config/home/vaultwarden.env && chmod 600 ~/.config/home/vaultwarden.env' <"$host_dir/vaultwarden.env"
+remote 'cat > ~/.config/home/ollama.env && chmod 600 ~/.config/home/ollama.env' <"$host_dir/ollama.env"
+beszel_env | remote 'cat > ~/.config/home/beszel.env && chmod 600 ~/.config/home/beszel.env'
+(cd "$host_dir/beszel" && tar -c pair.sh) | remote 'tar -x -C ~/.config/home/beszel --no-same-owner'
 
 log "daemon-reload and start"
 remote 'systemctl --user daemon-reload'
@@ -211,6 +231,13 @@ action=start
 # Dependencies first; the backup is a timer.
 remote "systemctl --user $action postgres.service valkey.service" || die "postgres or valkey did not start (journalctl --user -u postgres)"
 remote "systemctl --user $action vaultwarden.service" || die "vaultwarden did not start (journalctl --user -u vaultwarden)"
+remote "systemctl --user $action ollama.service" || die "ollama did not start (journalctl --user -u ollama)"
+remote "systemctl --user $action snowflake.service" || die "snowflake did not start (journalctl --user -u snowflake)"
+# The monitor: the agent's read-only window on Podman needs the user's Podman socket.
+remote 'systemctl --user enable --now podman.socket' >/dev/null
+remote "systemctl --user $action beszel.service beszel-socket-proxy.service" || die "the monitor hub or its socket proxy did not start (journalctl --user -u beszel -u beszel-socket-proxy)"
+remote "systemctl --user $action beszel-pair.service" || die "beszel-pair failed (journalctl --user -u beszel-pair)"
+remote "systemctl --user $action beszel-agent.service" || die "beszel-agent did not start (journalctl --user -u beszel-agent)"
 remote "systemctl --user $action home-server.service" || die "home-server did not start: if the image pull is denied, podman login ghcr.io on the host (journalctl --user -u home-server)"
 remote "systemctl --user $action traefik.service" || die "traefik did not start (journalctl --user -u traefik)"
 remote 'systemctl --user enable --now postgres-backup.timer vaultwarden-backup.timer podman-auto-update.timer' >/dev/null
@@ -250,6 +277,14 @@ remote 'podman exec postgres pg_isready -U home -d home' >/dev/null || die "post
 remote 'podman healthcheck run valkey' >/dev/null || die "valkey is not healthy"
 remote 'podman healthcheck run vaultwarden' >/dev/null || die "vaultwarden is not healthy (journalctl --user -u vaultwarden)"
 remote 'podman healthcheck run traefik' >/dev/null || die "traefik is not healthy (journalctl --user -u traefik)"
+remote 'podman healthcheck run ollama' >/dev/null || die "ollama is not healthy (journalctl --user -u ollama)"
+# Ollama runs without the GPU when CDI fails, only slowly: a warning, not a stop.
+remote "podman logs ollama 2>&1 | grep -qi 'inference compute.*library=cuda'" ||
+  log "WARNING: ollama found no CUDA GPU (podman logs ollama; nvidia-ctk cdi list on the host)"
+# Snowflake has no shell for a health command: its unit must be running.
+remote 'systemctl --user is-active --quiet snowflake.service' || die "snowflake is not running (journalctl --user -u snowflake)"
+remote 'podman healthcheck run beszel' >/dev/null || die "the monitor hub is not healthy (journalctl --user -u beszel)"
+remote 'podman healthcheck run beszel-agent' >/dev/null || die "the monitor agent is not healthy (journalctl --user -u beszel-agent)"
 # Through the entry point, as a tailnet device sees it: the name, a trusted certificate, the app behind it. The first
 # certificate can take a few minutes (DNS-01).
 through_traefik() { # through_traefik <name> <path>
@@ -264,7 +299,8 @@ wait_through_traefik() { # wait_through_traefik <name> <path>
 }
 wait_through_traefik "$home_host" /healthz
 wait_through_traefik "$vault_host" /alive
-log "home-server, postgres, valkey, vaultwarden and traefik are healthy; https://$home_host and https://$vault_host answer"
+wait_through_traefik "$home_host" "$monitor_path/api/health"
+log "home-server, postgres, valkey, vaultwarden, ollama, snowflake, the monitor and traefik are healthy; https://$home_host, https://$home_host$monitor_path and https://$vault_host answer"
 
 printf '%s' "$new_state" | remote 'cat > ~/.config/home/deployed.state && chmod 600 ~/.config/home/deployed.state'
 log "done"

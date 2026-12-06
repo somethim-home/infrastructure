@@ -1,0 +1,5 @@
+# The agent's read-only window on Podman: beszel-agent and beszel-socket-proxy only. Internal: no route out of it and
+# nothing published from it.
+[Network]
+NetworkName=beszel-socket
+Internal=true

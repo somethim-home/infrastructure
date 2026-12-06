@@ -1,0 +1,5 @@
+# The monitor's network: the Beszel hub, its agent and the one-shot pairing job. Internal: no route out of it and
+# nothing published from it. The agent dials the hub here (RUNBOOK.md, "Server monitor").
+[Network]
+NetworkName=beszel
+Internal=true
