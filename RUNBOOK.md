@@ -26,6 +26,7 @@ for the account the Ubuntu installer creates; use yours.
 | Section | Where you are |
 | --- | --- |
 | [Home server on uCore](#home-server-on-ucore) | the home host: first boot, then `scripts/deploy-home.sh` |
+| [Recovery commands](#recovery-commands) | your laptop: `hearth-admin` for the home server and the test server |
 | [The entry point](#the-entry-point) | Traefik, the names, the DNS records and the Cloudflare token |
 | [Testing on the laptop](#testing-on-the-laptop) | the laptop, until the home host is reinstalled |
 | [Password vault](#password-vault) | the home server (a test copy on the laptop), your devices |
@@ -282,13 +283,61 @@ ssh core@home 'podman healthcheck run traefik; podman healthcheck run home-serve
 ssh core@home "podman ps --format '{{.Names}} {{.Ports}}'"   # only traefik has a port: <tailnet address>:443->8443
 curl -fsS https://home.arbikullakshi.com/healthz           # from any tailnet device
 curl -fsS https://vault.arbikullakshi.com/alive
-curl -fsS https://home.arbikullakshi.com/monitor/api/health
+curl -sS -o /dev/null -w '%{http_code}\n' https://home.arbikullakshi.com/monitor/api/health   # 401: Home's sign-in comes first
 ssh core@home nvidia-smi                                   # the GPU memory of llama-server and Cinema
 ssh core@home 'systemctl --user start postgres-backup.service; ls /var/srv/media/backups/postgres'
 ssh core@home 'journalctl --user -u traefik -n 50'         # a refused token, a missing route; also -u home-server
 ```
 
-Owner recovery: `ssh core@home podman exec home-server /home-server reset-owner`.
+Owner recovery: `hearth-admin reset-password` (see [Recovery commands](#recovery-commands)).
+
+### Recovery commands
+
+`scripts/hearth-admin` is one command for the usual repairs of Home's server.
+It works on the home server through `ssh home`. With `--local`, it works on the test server on the laptop.
+
+**Install it one time.** Run this line in the repository folder:
+
+```bash
+ln -s "$PWD/scripts/hearth-admin" ~/.local/bin/hearth-admin
+```
+
+| Command | What it does |
+| --- | --- |
+| `hearth-admin status` | Shows the state and the health of `home-server`, the database, the cache, Traefik, the vault and Beszel. |
+| `hearth-admin setup-link` | Shows the newest setup link or sign-in link from the log of the server. |
+| `hearth-admin reset-password` | Removes the password, the second steps and the sessions of the owner. Then it asks for a new setup link. |
+| `hearth-admin restart [service]` | Restarts one service: `server` (the default), `database`, `cache`, `traefik`, `vault` or `monitor`. |
+| `hearth-admin backup` | Writes a dump of the database into the backup folder. |
+| `hearth-admin restore <file>` | Puts a dump back. It makes a backup first. |
+| `hearth-admin wipe` | Deletes the data of Home. It makes a backup first. |
+| `hearth-admin help` | Shows a short help text. |
+
+**Where the setup link goes.**
+
+- The home server sends its links by mail to `HOME_OWNER_EMAIL` (Resend). Look in that inbox.
+- The test server writes its links to its log. `setup-link` reads them from `journalctl --user -u home-local-server`.
+
+**The backup folder.**
+
+- On the home server, the folder is `/var/srv/media/backups/postgres`. The nightly `postgres-backup` timer writes there too.
+- On the laptop, the folder is `~/.local/share/home-server/backups/postgres`.
+- A dump has the name `home-<UTC time>.dump`. Only your user can read it.
+- For `restore`, give the name of the dump or its full path on the server.
+
+**Safety.**
+
+- Each command shows what it will do before it starts.
+- `reset-password` and `restore` continue only when you type `yes`.
+- `reset-password` signs the owner out on all devices.
+- `restore` replaces the full database. You lose all changes after the dump.
+- `wipe` continues only when you type the host name. It shows the list of data that it deletes and the data that it keeps.
+- `wipe` deletes the database, the cache and the volume `home-data` (the caches of pictures and Cinema).
+- `wipe` keeps your media files, the uploads, the vault, the secrets, the settings and the dumps.
+- After `restore` or `wipe`, the command shows how to go back to the backup that it made.
+
+**Owner action.** Do not run `reset-password`, `restore` or `wipe` on the home server for a test.
+Use `--local` for a test.
 
 ### Testing on the laptop
 
@@ -320,6 +369,7 @@ Later, the move is a deploy: `scripts/deploy-home.sh` to the real host.
 - **Remove:** `--remove` deletes the units and keeps the data.
 - **Purge:** `--remove --purge` also deletes the volumes, networks and secrets: all local data, the owner too.
 - **Logs:** `journalctl --user -u home-local-server`. With `HOME_MAILER=log`, the setup and sign-in mails are in it.
+- **Monitor:** the test server has no Beszel. Admin → Server says "Monitor not set up on this server."
 - **Status:** `systemctl --user status home-local-traefik home-local-postgres home-local-valkey home-local-server`.
 - **Owner:** the only account. Its password and authenticator key are in `~/.local/share/home-server/` (`local-owner-password.txt`, `local-owner-totp.txt`, mode 600).
 - **Import Medley's database:** `scripts/home-local-import.sh`. It reads a copy of `~/.local/share/desk/desk.db`, never the live file.
@@ -658,7 +708,12 @@ ssh core@home nvidia-smi                                              # the VRAM
 Beszel shows the host: CPU, memory, temperatures, the SSD, the media disk, the GPU and each container, with history.
 Its address is `https://home.arbikullakshi.com/monitor`, through Traefik, on the tailnet only.
 
-- **Login:** Beszel has its own login. The stack has no forward authentication yet, so the Home sign-in does not protect the page. A later plan adds it.
+- **Login:** Two locks protect the page. First, Home's sign-in: only the owner gets through. Then, Beszel's own login.
+- **Home's sign-in:** Traefik asks `home-server` about each request (`GET /api/auth/check?role=owner`, middleware `monitor-auth`).
+- **No session:** a browser goes to Home's sign-in page. Other requests get 401. Other accounts get 403.
+- **In Hearth:** Admin → Server shows the figures of Beszel (`GET /api/admin/status`, the owner only).
+- **The figures:** `home-server` reads them from the hub with your Beszel login.
+- **Its settings:** `HOME_BESZEL_URL` and `HOME_BESZEL_USER` in `beszel.env`, and the secret `beszel-password`.
 - **Your account:** the hub makes it at its first start, with `HOME_OWNER_EMAIL` and the password in `hosts/home/secrets/beszel-password`.
 - **Password:** keep it in the password vault. Do not change it after the first start: the pairing job signs in with it.
 - **Path:** Beszel can serve its pages under a path. The deploy sets `BESZEL_HUB_APP_URL` to Home's name and the path.
@@ -666,6 +721,7 @@ Its address is `https://home.arbikullakshi.com/monitor`, through Traefik, on the
 - **Agent:** `beszel-agent` connects to the hub on the internal `beszel` network. It has no SSH listener and no host network.
 - **Network traffic:** the page shows the traffic of each container, but not the total of the host.
 - **Containers:** the agent gets container data through `beszel-socket-proxy`. The proxy allows four read calls and refuses all other calls.
+- **Proxy user:** the proxy runs as your user (`UserNS=keep-id`). The Podman socket accepts only your user.
 - **The four calls:** the version, the engine information, the container list and the data of one container.
 - **Media disk:** the agent sees the empty folder `/var/srv/media/.beszel`, read-only. That gives the size of the disk.
 - **Pairing:** `beszel-pair` runs one time after the hub starts. It gives the agent token to the hub and the hub key to the agent.

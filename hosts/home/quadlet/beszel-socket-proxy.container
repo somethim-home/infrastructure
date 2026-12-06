@@ -17,6 +17,9 @@ NoNewPrivileges=true
 Memory=32m
 # The user's socket carries no container label.
 SecurityLabelDisable=true
+# The socket is core's (mode 660): the image's user (65534) is core itself, not one of core's sub-UIDs that the
+# socket refuses ("permission denied", and the agent restarted with it every few seconds).
+UserNS=keep-id:uid=65534,gid=65534
 Volume=%t/podman/podman.sock:/var/run/docker.sock:ro
 # Backslashes doubled: Quadlet unescapes them once.
 Exec=-loglevel=info -listenip=0.0.0.0 -allowfrom=beszel-agent '-allowGET=(/v1\\.\\d+)?/(version|info|containers/json|containers/[^/]+/stats)(\\?\\S*)?' -shutdowngracetime=5 -watchdoginterval=10 -stoponwatchdog

@@ -95,6 +95,9 @@ grep -q '^Volume=%t/podman/podman.sock:/var/run/docker.sock:ro$' "$q/beszel-sock
 grep -q 'allowGET=' "$q/beszel-socket-proxy.container" || fail "the socket proxy allows no reads"
 ! grep -q 'allow\(POST\|PUT\|DELETE\|PATCH\|HEAD\)=' "$q/beszel-socket-proxy.container" || fail "the socket proxy allows more than reads"
 grep -qF 'PathPrefix(`{{ env "HOME_MONITOR_PATH" }}`)' "$t/dynamic.yml" || fail "dynamic.yml does not take the monitor's path from HOME_MONITOR_PATH"
+# The monitor is behind Home's sign-in, the owner only: Home's check first, then the path is stripped.
+grep -q '^      middlewares: \[monitor-auth, monitor-path\]$' "$t/dynamic.yml" || fail "the monitor's route does not ask Home's sign-in first (monitor-auth)"
+grep -qF '/api/auth/check?role=owner"' "$t/dynamic.yml" || fail "monitor-auth does not ask home-server for the owner"
 grep -q '^Environment=DISABLE_SSH=true$' "$q/beszel-agent.container" || fail "the monitor agent listens for SSH"
 # Traefik: pinned, no dashboard or API, no container socket, routes from the file provider only.
 grep -hq '^Image=docker.io/library/traefik:v3[.0-9]*@sha256:[0-9a-f]\{64\}$' "$q/traefik.container" || fail "traefik is not v3 pinned by digest"

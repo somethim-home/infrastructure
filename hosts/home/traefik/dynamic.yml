@@ -4,7 +4,8 @@
 #   HOME_PUBLIC_ORIGIN (hosts/home/home.env)        -> home-server
 #   DOMAIN             (hosts/home/vaultwarden.env)  -> vaultwarden
 #   SEND_ORIGIN        (hosts/home/vaultwarden.env)  -> the public Send page (entry point `share`)
-# and the monitor is a path of Home's name: HOME_MONITOR_PATH (home.env) -> beszel, at HOME_MONITOR_HUB_URL.
+# and the monitor is a path of Home's name: HOME_MONITOR_PATH (home.env) -> beszel, at HOME_MONITOR_HUB_URL, behind
+# Home's sign-in (the owner only; middleware monitor-auth).
 # llama-server (the language model) has no route here, on purpose: it has no authentication, and only home-server
 # reaches it.
 http:
@@ -18,11 +19,12 @@ http:
       entryPoints: [websecure]
       service: vaultwarden
     # Home's name and the path: the longer rule wins over `home`. The hub's pages know the path (BESZEL_HUB_APP_URL);
-    # the hub itself serves from /, so the path is stripped. Beszel's own login guards it (no forward authentication).
+    # the hub itself serves from /, so the path is stripped. Two locks: Home's sign-in first (monitor-auth: the owner
+    # only), then Beszel's own login.
     monitor:
       rule: "Host(`{{ (urlParse (env "HOME_PUBLIC_ORIGIN")).hostname }}`) && PathPrefix(`{{ env "HOME_MONITOR_PATH" }}`)"
       entryPoints: [websecure]
-      middlewares: [monitor-path]
+      middlewares: [monitor-auth, monitor-path]
       service: beszel
     # ---- The public Send page: entry point `share` only (cloudflared, RUNBOOK.md "Sharing from the vault (Send)") ----
     # The name is SEND_ORIGIN (hosts/home/vaultwarden.env). An allow-list: one router per path that the Send page
@@ -84,6 +86,12 @@ http:
       entryPoints: [share]
       service: vaultwarden
   middlewares:
+    # Home's sign-in in front of the monitor: Traefik asks home-server with the visitor's own headers (the session
+    # cookie). 204 lets the request through; 401 (a page: 303 to Home's sign-in) and 403 (not the owner) go back to the
+    # visitor. home-server's GET /api/auth/check (apps/home-server/src/auth/check.rs in somethim/hearth).
+    monitor-auth:
+      forwardAuth:
+        address: "http://home-server:{{ splitList ":" (env "HOME_SERVER_ADDR") | last }}/api/auth/check?role=owner"
     monitor-path:
       stripPrefix:
         prefixes: ["{{ env "HOME_MONITOR_PATH" }}"]

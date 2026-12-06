@@ -71,6 +71,11 @@ Environment=HOME_SMTP_PASSWORD_FILE=/run/secrets/smtp_password
 # does not read them yet; they are there for when it does.
 Secret=home-database-url,type=env,target=DATABASE_URL
 Secret=home-valkey-url,type=env,target=VALKEY_URL
+# The monitor (Beszel), for Admin → Server's status: the hub's URL and the owner's Beszel login (HOME_BESZEL_URL,
+# HOME_BESZEL_USER in beszel.env, which scripts/deploy-home.sh writes from home.env) and its password.
+Secret=beszel-password,type=mount,target=/run/secrets/beszel_password,uid=65532,gid=65532,mode=0400
+Environment=HOME_BESZEL_PASSWORD_FILE=/run/secrets/beszel_password
+EnvironmentFile=%h/.config/home/beszel.env
 # Everything else, no secrets (hosts/home/home.env, copied to ~/.config/home/home.env).
 EnvironmentFile=%h/.config/home/home.env
 

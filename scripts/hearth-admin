@@ -1,0 +1,264 @@
+#!/usr/bin/env bash
+# hearth-admin: the owner's recovery commands for Home's server, in one place. Each command works on the home server
+# (the default, over `ssh home`) or on the laptop's test server (--local, the home-local-* units). It prints what it is
+# about to do; a command that deletes or replaces data asks first and takes a backup first. RUNBOOK.md, "Recovery
+# commands". Install once: ln -s "$PWD/scripts/hearth-admin" ~/.local/bin/hearth-admin
+#
+#   hearth-admin [--local] help | status | setup-link | reset-password | restart [service] | backup | restore <file> | wipe
+#
+# HEARTH_SSH (default: home) names the home server for ssh. Never prints a secret but the setup or sign-in link it was
+# asked for.
+# shellcheck disable=SC2016 # $ in single quotes: expanded on the server, not here
+set -euo pipefail
+
+prog=hearth-admin
+
+say() { printf '%s\n' "$*"; }
+step() { printf '%s: %s\n' "$prog" "$*" >&2; } # what is happening now (stderr: a command's output stays its own)
+die() { printf '%s: %s\n' "$prog" "$*" >&2; exit 1; }
+
+usage() {
+  cat <<'EOF'
+hearth-admin: recovery commands for Home's server.
+
+  hearth-admin [--local] <command>
+
+  status            Show if each service runs and is healthy.
+  setup-link        Show the newest setup or sign-in link again.
+  reset-password    Remove the owner's password, second steps and sessions,
+                    then send a new setup link. Asks "type yes" first.
+  restart [service] Restart one service: server (the default), database,
+                    cache, traefik, vault or monitor.
+  backup            Write a dump of the database to the backup folder.
+  restore <file>    Put a dump back. Asks first and takes a backup first.
+  wipe              Delete Home's data and start from zero. Keeps your media
+                    files, the vault and the secrets. Asks for the host name
+                    and takes a backup first.
+  help              Show this text.
+
+  --local           Use the test server on this laptop, not the home server.
+EOF
+}
+
+# ---- the target: the home server, or the laptop's test copy ----
+local_mode=0
+if [ "${1:-}" = --local ]; then local_mode=1; shift; fi
+command="${1:-help}"
+[ "$#" -gt 0 ] && shift
+
+if [ "$local_mode" = 1 ]; then
+  where="the test server on this laptop"
+  unit_server=home-local-server unit_db=home-local-postgres unit_cache=home-local-valkey
+  unit_traefik=home-local-traefik unit_vault=home-local-vaultwarden unit_monitor=""
+  data_volume=home-local-data
+  backup_dir="$HOME/.local/share/home-server/backups/postgres"
+  env_file="$HOME/.config/home-local/home.env"
+  server_log="journalctl --user -u home-local-server"
+  on() { bash -c "$1"; }
+else
+  target="${HEARTH_SSH:-home}"
+  where="the home server ($target)"
+  unit_server=home-server unit_db=postgres unit_cache=valkey
+  unit_traefik=traefik unit_vault=vaultwarden unit_monitor=beszel
+  data_volume=home-data
+  backup_dir=/var/srv/media/backups/postgres
+  env_file='$HOME/.config/home/home.env'
+  server_log="journalctl --user -u home-server"
+  on() { ssh -o BatchMode=yes -o ConnectTimeout=15 "$target" "$1"; }
+fi
+# Each unit's container has the unit's name. The database and its owner are both "home".
+db_name=home
+db_user=home
+# The server's links, as latchkey writes them (pages: /setup and /sign-in/link) in a mail or the log's link= field.
+link_pattern='https?://[^ "]*/(setup|sign-in/link)[^ "]*'
+
+setting() { on "sed -n 's/^$1=//p' $env_file | tail -n 1"; } # setting <VAR>: from the server's home.env
+confirm_word() { # confirm_word <word> <question>: the person types the word, or nothing happens
+  local answer
+  printf '%s\n' "$2"
+  printf 'Type "%s" to go on: ' "$1"
+  read -r answer || answer=""
+  [ "$answer" = "$1" ] || die "stopped: nothing was changed"
+}
+
+# ---- status ----
+cmd_status() {
+  say "Status of $where:"
+  local unit state health
+  for unit in "$unit_server" "$unit_db" "$unit_cache" "$unit_traefik" "$unit_vault" $unit_monitor; do
+    state="$(on "systemctl --user is-active $unit.service 2>/dev/null" || true)"
+    health="$(on "podman inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' $unit 2>/dev/null" || true)"
+    printf '  %-24s %-10s %s\n' "$unit" "${state:-unknown}" "${health:-no container}"
+  done
+  if on "podman exec $unit_db pg_isready -q -U $db_user -d $db_name" 2>/dev/null; then
+    say "  database                 accepts connections"
+  else
+    say "  database                 does NOT accept connections"
+  fi
+  local origin
+  origin="$(setting HOME_PUBLIC_ORIGIN)"
+  if [ -n "$origin" ] && curl -fsS --max-time 10 -o /dev/null "$origin/healthz" 2>/dev/null; then
+    say "  $origin/healthz answers"
+  else
+    say "  ${origin:-Home}/healthz does NOT answer"
+  fi
+  [ -n "$unit_monitor" ] || say "  monitor                  not set up on this server"
+}
+
+# ---- links ----
+newest_link() { # newest_link [since]: the newest setup or sign-in link in the server's log
+  on "$server_log ${1:+--since '$1'} --no-pager -o cat 2>/dev/null" | grep -oE "$link_pattern" | tail -n 1 || true
+}
+
+where_mail_goes() {
+  local mailer owner
+  mailer="$(setting HOME_MAILER)"
+  owner="$(setting HOME_OWNER_EMAIL)"
+  if [ "$mailer" = log ]; then
+    say "This server writes its mail to its log, and the log has no link yet."
+  else
+    say "This server sends its links by mail. Look in the inbox of $owner (also in the spam folder)."
+  fi
+}
+
+cmd_setup_link() {
+  local link
+  link="$(newest_link)"
+  if [ -n "$link" ]; then
+    say "The newest link in the log of $where:"
+    say "  $link"
+    say "A link works one time, for a short time. If it does not work, run: $prog ${local_flag}reset-password"
+  else
+    where_mail_goes
+  fi
+}
+
+cmd_reset_password() {
+  local origin since link
+  origin="$(setting HOME_PUBLIC_ORIGIN)"
+  [ -n "$origin" ] || die "cannot read HOME_PUBLIC_ORIGIN on $where"
+  say "This removes the owner's password, second steps and passkeys on $where."
+  say "It signs the owner out on every device. Then a new setup link goes to the owner."
+  confirm_word yes "Reset the owner's sign-in?"
+  since="$(on 'date "+%Y-%m-%d %H:%M:%S"')"
+  step "resetting the owner"
+  on "podman exec $unit_server /home-server reset-owner" >/dev/null 2>&1 || die "the reset failed ($server_log)"
+  step "asking for a new setup link"
+  curl -fsS --max-time 20 -o /dev/null -X POST -H "Origin: $origin" -H 'Content-Type: application/json' --data '{}' \
+    "$origin/auth/setup/start" || die "the server did not take the request: open $origin/setup and press \"Email me the setup link\""
+  sleep 2
+  link="$(newest_link "$since")"
+  if [ -n "$link" ]; then
+    say "The new setup link:"
+    say "  $link"
+  else
+    where_mail_goes
+  fi
+  say "Open the link and choose a new password and a second step."
+}
+
+# ---- restart ----
+cmd_restart() {
+  local name="${1:-server}" unit
+  case "$name" in
+    server | home-server) unit="$unit_server" ;;
+    database | db | postgres) unit="$unit_db" ;;
+    cache | valkey) unit="$unit_cache" ;;
+    traefik) unit="$unit_traefik" ;;
+    vault | vaultwarden) unit="$unit_vault" ;;
+    monitor | beszel) [ -n "$unit_monitor" ] || die "the monitor is not set up on $where"; unit="$unit_monitor" ;;
+    *) die "unknown service \"$name\": use server, database, cache, traefik, vault or monitor" ;;
+  esac
+  step "restarting $unit on $where"
+  on "systemctl --user restart $unit.service" || die "$unit did not start again (journalctl --user -u $unit)"
+  step "$unit is $(on "systemctl --user is-active $unit.service" || true)"
+}
+
+# ---- backup and restore ----
+cmd_backup() { # prints the dump's path on the target as its last line
+  local name
+  # named as postgres-backup.timer names its dumps, so its 14-day clean-up treats them the same
+  name="home-$(date -u +%Y%m%dT%H%M%SZ).dump"
+  step "dumping the database of $where into $backup_dir/$name"
+  # umask 077: a dump holds every account; only the user may read it
+  on "set -euo pipefail; umask 077; mkdir -p $backup_dir; f=$backup_dir/$name
+      podman exec $unit_db pg_dump -U $db_user -d $db_name -Fc > \"\$f.part\" && mv \"\$f.part\" \"\$f\" || { rm -f \"\$f.part\"; exit 1; }
+      ls -l \"\$f\" | awk '{print \"$prog: \" \$5 \" bytes\"}' >&2" || die "the dump failed"
+  on "echo $backup_dir/$name"
+}
+
+cmd_restore() {
+  local file="${1:-}" path
+  [ -n "$file" ] || die "name the dump: $prog ${local_flag}restore <file> (the dumps: ls $backup_dir)"
+  case "$file" in */*) path="$file" ;; *) path="$backup_dir/$file" ;; esac
+  path="$(on "f=$path; test -s \"\$f\" && echo \"\$f\"" || true)"
+  [ -n "$path" ] || die "no dump \"$file\" on $where (the dumps: ls $backup_dir)"
+  on "case '$path' in *.dump) exit 0;; *) exit 1;; esac" || die "\"$path\" is not a dump (a .dump file from $prog backup)"
+  say "This replaces Home's whole database on $where with $path."
+  say "Everything since that dump is lost. First, a backup of the database as it is now is made."
+  confirm_word yes "Restore the database?"
+  cmd_backup >/dev/null
+  step "stopping $unit_server"
+  on "systemctl --user stop $unit_server.service"
+  step "restoring $path"
+  if ! on "set -euo pipefail
+      podman exec $unit_db psql -q -U $db_user -d postgres -c 'DROP DATABASE IF EXISTS $db_name WITH (FORCE)' -c 'CREATE DATABASE $db_name OWNER $db_user'
+      podman exec -i $unit_db pg_restore --exit-on-error --no-owner -U $db_user -d $db_name < '$path'"; then
+    step "the restore FAILED; the backup made just before it is the newest dump in $backup_dir"
+    on "systemctl --user start $unit_server.service" || true
+    exit 1
+  fi
+  step "starting $unit_server"
+  on "systemctl --user start $unit_server.service" || die "$unit_server did not start (journalctl --user -u $unit_server)"
+  step "restored; $unit_server is $(on "systemctl --user is-active $unit_server.service" || true)"
+}
+
+# ---- wipe ----
+cmd_wipe() {
+  local host
+  host="$(on hostname)"
+  say "WIPE: Home starts from zero on $where (host \"$host\")."
+  say ""
+  say "This deletes:"
+  say "  - the database \"$db_name\": every account, session, setting, list and history"
+  say "  - the cache ($unit_cache): every saved key in it"
+  say "  - the volume \"$data_volume\": Home's picture and Cinema caches and its other files"
+  say ""
+  say "This keeps:"
+  say "  - your media files: films, series, books, photos, uploads and Files"
+  say "  - the vault ($unit_vault) and its data"
+  say "  - every secret and key, the settings and the units"
+  say "  - the dumps in $backup_dir"
+  say ""
+  say "First, a backup of the database is made."
+  confirm_word "$host" "Delete Home's data on \"$host\"?"
+  local dump
+  dump="$(cmd_backup | tail -n 1)"
+  step "backup: $dump"
+  step "stopping $unit_server"
+  on "systemctl --user stop $unit_server.service"
+  step "deleting the database"
+  on "podman exec $unit_db psql -q -U $db_user -d postgres -c 'DROP DATABASE IF EXISTS $db_name WITH (FORCE)' -c 'CREATE DATABASE $db_name OWNER $db_user'"
+  step "emptying the cache"
+  on "podman exec $unit_cache sh -c 'valkey-cli --no-auth-warning -a \"\$(cat /run/secrets/valkey_password)\" FLUSHALL' >/dev/null"
+  step "emptying the volume $data_volume"
+  on "set -euo pipefail; mp=\$(podman volume inspect --format '{{.Mountpoint}}' $data_volume); podman unshare find \"\$mp\" -mindepth 1 -delete"
+  step "starting $unit_server"
+  on "systemctl --user start $unit_server.service" || die "$unit_server did not start (journalctl --user -u $unit_server)"
+  say "Done. Home is new: open $(setting HOME_PUBLIC_ORIGIN)/setup and press \"Email me the setup link\"."
+  say "To undo it: $prog ${local_flag}restore $(basename "$dump")"
+}
+
+local_flag=""
+[ "$local_mode" = 1 ] && local_flag="--local "
+case "$command" in
+  help | -h | --help) usage ;;
+  status) cmd_status ;;
+  setup-link) cmd_setup_link ;;
+  reset-password) cmd_reset_password ;;
+  restart) cmd_restart "$@" ;;
+  backup) cmd_backup | tail -n 1 | sed "s|^|$prog: the dump is |" ;;
+  restore) cmd_restore "$@" ;;
+  wipe) cmd_wipe ;;
+  *) usage >&2; exit 64 ;;
+esac

@@ -118,8 +118,10 @@ monitor_path="$(setting home.env HOME_MONITOR_PATH)"
 monitor_hub_url="$(setting home.env HOME_MONITOR_HUB_URL)"
 [[ "$monitor_path" =~ ^/[a-z0-9-]+$ ]] || die "HOME_MONITOR_PATH in hosts/home/home.env must be one path part, like /monitor"
 case "$monitor_hub_url" in http://?*) ;; *) die "HOME_MONITOR_HUB_URL in hosts/home/home.env must be http://<container>:<port>" ;; esac
-beszel_env() { # the hub's, the pairing job's and the agent's settings; no secret
+beszel_env() { # the hub's, the pairing job's, the agent's and home-server's settings; no secret
   printf 'BESZEL_HUB_APP_URL=%s\nBESZEL_HUB_USER_EMAIL=%s\nHUB_URL=%s\n' "${home_origin%/}$monitor_path" "$(setting home.env HOME_OWNER_EMAIL)" "$monitor_hub_url"
+  # home-server reads the hub for Admin → Server's status, as the owner's Beszel user (its password: beszel-password)
+  printf 'HOME_BESZEL_URL=%s\nHOME_BESZEL_USER=%s\n' "$monitor_hub_url" "$(setting home.env HOME_OWNER_EMAIL)"
 }
 mailer="$(setting home.env HOME_MAILER)"
 for name in "${required[@]}"; do
@@ -390,7 +392,15 @@ wait_through_traefik() { # wait_through_traefik <name> <path>
 }
 wait_through_traefik "$home_host" /healthz
 wait_through_traefik "$vault_host" /alive
-wait_through_traefik "$home_host" "$monitor_path/api/health"
+# The monitor is behind Home's sign-in (dynamic.yml, monitor-auth): without a session the hub's health answers 401, and
+# a browser's page goes to Home's sign-in (303). The hub's own health is its container's health check above.
+code_through_traefik() { # code_through_traefik <name> <path> [accept]: the HTTP status
+  remote "curl -sS -o /dev/null -w '%{http_code}' --max-time 10 ${3:+-H 'Accept: $3'} --resolve '$1:$https_port:$tailnet_ip' 'https://$1:$https_port$2'" 2>/dev/null || true
+}
+[ "$(code_through_traefik "$home_host" "$monitor_path/api/health")" = 401 ] ||
+  die "https://$home_host$monitor_path/api/health does not answer 401 without a session: the monitor is not behind Home's sign-in (journalctl --user -u traefik; hosts/home/traefik/dynamic.yml, monitor-auth)"
+[ "$(code_through_traefik "$home_host" "$monitor_path/" text/html)" = 303 ] ||
+  die "https://$home_host$monitor_path/ does not send a browser to Home's sign-in (journalctl --user -u traefik -u home-server)"
 # The public Send page's entry point, as cloudflared sees it (a throwaway curl container on the share network): the
 # Send page's settings answer; sign-in, sync and admin do not.
 share_code() { # share_code <method> <path> [form]: the HTTP status from Traefik's share entry point
@@ -415,7 +425,7 @@ if [ -n "$tunnel_id" ]; then
     log "WARNING: $send_origin/api/config does not answer: the tunnel's public hostname in Cloudflare must be $send_host -> http://traefik:8444 (journalctl --user -u cloudflared)"
   fi
 fi
-log "home-server, postgres, valkey, vaultwarden, llama-server, snowflake, the monitor and traefik are healthy; https://$home_host, https://$home_host$monitor_path and https://$vault_host answer; the share entry point passes only the Send page"
+log "home-server, postgres, valkey, vaultwarden, llama-server, snowflake, the monitor and traefik are healthy; https://$home_host and https://$vault_host answer, https://$home_host$monitor_path only after Home's sign-in; the share entry point passes only the Send page"
 
 printf '%s' "$new_state" | remote 'cat > ~/.config/home/deployed.state && chmod 600 ~/.config/home/deployed.state'
 log "done"
