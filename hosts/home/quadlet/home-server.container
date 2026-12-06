@@ -50,7 +50,7 @@ Volume=/var/srv/media/books:/shelf:ro
 # uploads from Medley go to folders of their own, never into the archive.
 Volume=/var/srv/media/archive/Photos/All:/photos:ro
 Volume=/var/srv/media/archive/Drive:/drive:ro
-Volume=/var/srv/media/photos:/photo-uploads
+Volume=/var/srv/media/photo-uploads:/photo-uploads
 Volume=/var/srv/media/files:/file-uploads
 Environment=HOME_PHOTOS_ROOT=/photos
 Environment=HOME_PHOTOS_UPLOADS=/photo-uploads

@@ -198,7 +198,7 @@ remote 'mkdir -p /var/srv/media/home-books /var/srv/media/backups/postgres /var/
 # home-server runs as its user (app_uid) in core's default user namespace: it owns the folders it writes
 # (Cinema's uploads, the books, the photo and file uploads). Only the folders: what it writes in them is its own.
 app_uid=65532
-app_writes=(/var/srv/media/movies /var/srv/media/home-books /var/srv/media/photos /var/srv/media/files)
+app_writes=(/var/srv/media/movies /var/srv/media/home-books /var/srv/media/photo-uploads /var/srv/media/files)
 remote "mkdir -p ${app_writes[*]} && podman unshare chown $app_uid:$app_uid ${app_writes[*]}" ||
   log "WARNING: cannot give ${app_writes[*]} to home-server's user (a folder owned by root? sudo chown core: it first)"
 remote 'test -w /var/srv/media/backups/postgres' ||
@@ -334,9 +334,11 @@ llm_ask() { # llm_ask <path> [json]
 llm_ask /health >/dev/null || die "llama-server does not answer $llm_url/health on the $llama_net network"
 llm_ask /v1/chat/completions "{\"model\":\"$llm_alias\",\"messages\":[{\"role\":\"user\",\"content\":\"Say OK.\"}],\"max_tokens\":1}" | grep -q '"choices"' ||
   die "llama-server gives no answer at $llm_url/v1/chat/completions (journalctl --user -u llama-server)"
-# llama-server runs on the CPU when CDI fails, only slowly: a warning, not a stop.
-remote "podman logs $llama_name 2>&1 | grep -q 'found [1-9][0-9]* CUDA devices'" ||
-  log "WARNING: llama-server found no CUDA device (podman logs llama-server; nvidia-ctk cdi list on the host)"
+# llama-server runs on the CPU when CDI fails, only slowly: a warning, not a stop. The GPU says it (the model
+# takes gigabytes of its memory); llama.cpp's own log lines change between versions.
+llama_vram_min_mib=1024
+remote "nvidia-smi --query-compute-apps=used_memory --format=csv,noheader,nounits | awk '\$1 >= $llama_vram_min_mib { ok = 1 } END { exit !ok }'" ||
+  log "WARNING: llama-server is not on the GPU: no process holds ${llama_vram_min_mib} MiB of it (nvidia-smi; nvidia-ctk cdi list on the host)"
 # Snowflake has no shell for a health command: its unit must be running.
 remote 'systemctl --user is-active --quiet snowflake.service' || die "snowflake is not running (journalctl --user -u snowflake)"
 remote 'podman healthcheck run beszel' >/dev/null || die "the monitor hub is not healthy (journalctl --user -u beszel)"

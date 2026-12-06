@@ -19,9 +19,9 @@ User=65532:65532
 ReadOnly=true
 DropCapability=ALL
 NoNewPrivileges=true
-# The CPU part of the model lives here: the experts that LLAMA_ARG_N_CPU_MOE keeps off the GPU (about 3 GB with 6
-# layers), plus the runtime and its buffers. 6 GB leaves the rest of the 16 GB for the other units.
-Memory=6g
+# The CPU part of the model lives here: the experts that LLAMA_ARG_N_CPU_MOE keeps off the GPU (about 4 GB with 8
+# layers), plus the runtime and its buffers. 7 GB leaves the rest of the 16 GB for the other units.
+Memory=7g
 Tmpfs=/tmp
 # The GPU with SELinux on: the device nodes carry no container label, as for home-server.
 SecurityLabelDisable=true

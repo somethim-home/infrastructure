@@ -198,8 +198,8 @@ sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml   # only if the list 
 podman login ghcr.io
 
 # The media folders: the user must own what Home writes (films it adds, the books library, the dumps).
-sudo mkdir -p /var/srv/media/{movies,shows,home-books,backups/postgres}
-sudo chown -R $USER: /var/srv/media/movies /var/srv/media/home-books /var/srv/media/backups
+sudo mkdir -p /var/srv/media/{movies,shows,home-books,photo-uploads,files,archive/Photos/All,archive/Drive,backups/postgres}
+sudo chown -R $USER: /var/srv/media/{movies,shows,home-books,photo-uploads,files,archive,backups}
 ```
 
 The sysctl file is the only root step for the entry point. You can also put it in the ignition
