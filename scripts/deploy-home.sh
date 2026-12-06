@@ -62,6 +62,8 @@ fi
 # ---- local checks (also --check) ----
 [ -f "$host_dir/home.env" ] || die "hosts/home/home.env is missing (copy home.env.example and edit it)"
 grep -q 'example\.com\|example-tailnet' "$host_dir/home.env" && die "hosts/home/home.env still holds example values"
+[ -f "$host_dir/vaultwarden.env" ] || die "hosts/home/vaultwarden.env is missing (copy vaultwarden.env.example and set the tailnet)"
+grep -q '<tailnet>' "$host_dir/vaultwarden.env" && die "hosts/home/vaultwarden.env still holds <tailnet>"
 for name in "${required[@]}"; do
   [ -s "$secrets_dir/$name" ] || die "hosts/home/secrets/$name is missing or empty (./scripts/deploy-home.sh --init-secrets makes all but smtp-password)"
 done
@@ -161,12 +163,13 @@ else
 fi
 
 log "units and settings"
-units_hash="$(cd "$host_dir" && cat quadlet/* systemd/* home.env quadlet-optional/tmdb.conf | sha256sum | cut -d' ' -f1)"
+units_hash="$(cd "$host_dir" && cat quadlet/* systemd/* home.env vaultwarden.env quadlet-optional/tmdb.conf | sha256sum | cut -d' ' -f1)"
 note units "$units_hash"
 if [ "$(old units)" != "$units_hash" ]; then changed=1; fi
 (cd "$host_dir/quadlet" && tar -c .) | remote 'tar -x -C ~/.config/containers/systemd --no-same-owner'
 (cd "$host_dir/systemd" && tar -c .) | remote 'tar -x -C ~/.config/systemd/user --no-same-owner'
 remote 'cat > ~/.config/home/home.env && chmod 600 ~/.config/home/home.env' <"$host_dir/home.env"
+remote 'cat > ~/.config/home/vaultwarden.env && chmod 600 ~/.config/home/vaultwarden.env' <"$host_dir/vaultwarden.env"
 
 log "daemon-reload and start"
 remote 'systemctl --user daemon-reload'
@@ -174,8 +177,9 @@ action=start
 [ "$changed" = 1 ] && action=restart
 # Dependencies first; the backup is a timer.
 remote "systemctl --user $action postgres.service valkey.service" || die "postgres or valkey did not start (journalctl --user -u postgres)"
+remote "systemctl --user $action vaultwarden.service" || die "vaultwarden did not start (journalctl --user -u vaultwarden)"
 remote "systemctl --user $action home-server.service" || die "home-server did not start: if the image pull is denied, podman login ghcr.io on the host (journalctl --user -u home-server)"
-remote 'systemctl --user enable --now postgres-backup.timer podman-auto-update.timer' >/dev/null
+remote 'systemctl --user enable --now postgres-backup.timer vaultwarden-backup.timer podman-auto-update.timer' >/dev/null
 
 log "health"
 ok=0
@@ -186,7 +190,8 @@ done
 [ "$ok" = 1 ] || die "http://127.0.0.1:8080/healthz does not answer on the host (journalctl --user -u home-server)"
 remote 'podman exec postgres pg_isready -U home -d home' >/dev/null || die "postgres is not ready"
 remote 'podman healthcheck run valkey' >/dev/null || die "valkey is not healthy"
-log "home-server, postgres and valkey are healthy"
+remote 'curl -fsS --max-time 5 http://127.0.0.1:8222/alive >/dev/null' || die "vaultwarden does not answer on the host (journalctl --user -u vaultwarden)"
+log "home-server, postgres, valkey and vaultwarden are healthy"
 
 # tailscale serve: the tailnet address, HTTPS with the tailnet certificate. Idempotent.
 if remote 'tailscale serve --bg --https=443 http://127.0.0.1:8080' >/dev/null 2>&1; then
@@ -194,6 +199,8 @@ if remote 'tailscale serve --bg --https=443 http://127.0.0.1:8080' >/dev/null 2>
 else
   log "WARNING: tailscale serve could not be set (run once on the host: sudo tailscale set --operator=\$USER, then deploy again)"
 fi
+# The password vault on its own HTTPS port of the same name (443 is home-server's).
+remote 'tailscale serve --bg --https=8443 http://127.0.0.1:8222' >/dev/null 2>&1 || log "WARNING: tailscale serve for the vault (port 8443) could not be set"
 
 printf '%s' "$new_state" | remote 'cat > ~/.config/home/deployed.state && chmod 600 ~/.config/home/deployed.state'
 log "done"

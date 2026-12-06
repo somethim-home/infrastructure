@@ -27,7 +27,7 @@ for the account the Ubuntu installer creates; use yours.
 | --- | --- |
 | [Home server on uCore](#home-server-on-ucore) | the home host: first boot, then `scripts/deploy-home.sh` |
 | [Testing on the laptop](#testing-on-the-laptop) | the laptop, until the home host is reinstalled |
-| [Password vault](#password-vault) | the laptop, your devices |
+| [Password vault](#password-vault) | the home server (a test copy on the laptop), your devices |
 | [1. What you need](#1-what-you-need) | anywhere |
 | [2. BIOS](#2-bios) | at the server, keyboard and monitor |
 | [3. Install Ubuntu Server](#3-install-ubuntu-server) | at the server |
@@ -70,6 +70,8 @@ What runs, all as `core`'s rootless Quadlet units (`hosts/home/quadlet/`):
 | `postgres` | PostgreSQL 18.6 (digest-pinned), volume `postgres-data` | the internal `backend` network only |
 | `valkey` | Valkey 9.0 (digest-pinned), append-only file in `valkey-data` | the internal `backend` network only |
 | `postgres-backup` + timer | `pg_dump` at 03:15 into `/var/srv/media/backups/postgres`, kept 14 days | the `backend` network |
+| `vaultwarden` | the password vault (Vaultwarden 1.37.5, digest-pinned), volume `vaultwarden-data` | `127.0.0.1:8222`, and the tailnet on port 8443 through `tailscale serve` |
+| `vaultwarden-backup` + timer | the vault (SQLite snapshot, keys, attachments) at 03:30 into `/var/srv/media/backups/vaultwarden`, kept 14 days | the host |
 
 `home-server` gets `DATABASE_URL` and `VALKEY_URL` (with their passwords) as podman secrets in its
 environment. **The app does not use them yet**; they are wired so the move to Postgres and Valkey
@@ -189,46 +191,49 @@ The move later is a redeploy: `scripts/deploy-home.sh` on the real host.
 ### Password vault
 
 The password vault is Vaultwarden, a server that the Bitwarden apps connect to. It replaces 1Password.
-It runs on the laptop now. It is not a test copy: it holds the real vault.
+Its place is the home server: `hosts/home/quadlet/vaultwarden.container`, in the table above.
+The deploy starts it, checks it and runs `tailscale serve --bg --https=8443 http://127.0.0.1:8222`.
+The address is `https://home.<tailnet>.ts.net:8443`. Only your devices on the tailnet can open it.
 
-- **Unit:** `hosts/home-local/quadlet/home-local-vaultwarden.container`, copied to
-  `~/.config/containers/systemd/`. It starts at login.
-- **Data:** `~/.local/share/vaultwarden`. The laptop backup (`backup/capture.py` in cachyos-dotfiles) saves this folder.
+- **Settings:** `hosts/home/vaultwarden.env` (not committed) holds the address as `DOMAIN`.
+  Copy `vaultwarden.env.example` and type your tailnet name. Passkeys and the apps use this exact address.
+- **Sign-up is off.** Your account comes from the laptop's test vault (below). There is no admin page.
+- **Backups:** `vaultwarden-backup.timer` makes one copy each night on the media disk.
   Your master password encrypts the vault data. Each Bitwarden app also keeps an encrypted copy.
-- **Address:** `https://thinkpad.tail035235.ts.net`. Only your devices on the tailnet can open it.
-  `tailscale serve --bg --https=443 http://127.0.0.1:8222` gives the HTTPS address. Tailscale keeps this setting.
-  The container publishes on 127.0.0.1:8222 only.
-- **No admin page.** The settings are in the unit file.
 
-**Owner action, one time:**
+**The test copy on the laptop.** Until the home server runs, `hosts/home-local/quadlet/home-local-vaultwarden.container`
+runs the same server on the laptop. Its data is in `~/.local/share/vaultwarden`, and the laptop backup saves it.
+Its address is in `~/.config/home/vaultwarden-local.env` (`https://thinkpad.<tailnet>.ts.net`, port 443).
+
+**Owner action, one time (done on the laptop on 2026-12-06):**
 
 1. Install the apps: `sudo pacman -S bitwarden bitwarden-cli`. On the phone, install Bitwarden.
    On the phone, Tailscale must be on.
-2. In a browser on the laptop, open the address.
+2. In a browser, open the address.
 3. Make your account with a long master passphrase. Nobody can reset the passphrase, so also keep it on paper.
-4. Set `SIGNUPS_ALLOWED=false` in the unit, in the repo and in `~/.config/containers/systemd/`.
-5. Run `systemctl --user daemon-reload && systemctl --user restart home-local-vaultwarden`.
-6. In the Bitwarden apps, select "Self-hosted".
-7. Type the address as the server URL.
-8. In 1Password, export your data to the `.1pux` format.
-9. In the web vault, use Tools, Import data, "1Password (1pux)".
-10. Delete the export file.
-11. In Settings, Security, turn on two-step login.
-12. Save the recovery code.
-13. Remove 1Password: its autostart file, its key binding in cachyos-dotfiles, and its packages.
-    The backup passphrase in the cachyos-dotfiles docs moves to the vault.
+4. In the Bitwarden apps, select "Self-hosted".
+5. Type the address as the server URL.
+6. In 1Password, export your data to the `.1pux` format.
+7. In the web vault, use Tools, Import data, "1Password (1pux)".
+8. Delete the export file.
+9. In Settings, Security, turn on two-step login.
+10. Save the recovery code.
 
-**After a format:** the restore puts back `~/.local/share/vaultwarden` and this repo. Then:
+**Move the vault to the home server:**
 
-1. Copy the unit to `~/.config/containers/systemd/`.
-2. Run `systemctl --user daemon-reload && systemctl --user start home-local-vaultwarden`.
-3. Run the `tailscale serve` command again.
+1. On the laptop, run `systemctl --user stop home-local-vaultwarden`.
+2. Copy the contents of `~/.local/share/vaultwarden` into the server's `vaultwarden-data` volume
+   (`podman volume import vaultwarden-data <tar>` on the server, before the first start).
+3. Run `scripts/deploy-home.sh`.
+4. In each app, change the server URL to `https://home.<tailnet>.ts.net:8443`.
+5. Remove the laptop unit from `~/.config/containers/systemd/`.
+6. On the laptop, run `tailscale serve --https=443 off`.
 
-**To the home server later:**
+Passkeys that you keep in the vault stay valid, because the websites own them, not the vault address.
+The passkey that unlocks the vault itself (if you add one) is bound to the address, so add it again after the move.
 
-1. Copy the data folder to the server.
-2. Add the same unit there, with the server's address in `DOMAIN`.
-3. In the apps, change the server URL.
+**Remove 1Password** only when you are sure the vault works: its autostart file, its key binding in cachyos-dotfiles,
+its packages and its extension. The backup passphrase in the cachyos-dotfiles docs moves to the vault.
 
 ### Left out, on purpose
 

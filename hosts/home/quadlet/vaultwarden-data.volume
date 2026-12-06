@@ -1,0 +1,4 @@
+# The vault: the SQLite database, the server's keys and the attachments. Encrypted with each user's master password,
+# except the keys. vaultwarden-backup.service copies it to the media disk every night.
+[Volume]
+VolumeName=vaultwarden-data

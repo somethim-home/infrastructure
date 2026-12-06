@@ -1,0 +1,11 @@
+# A consistent copy of the vault on the media disk: Vaultwarden's own `backup` writes a snapshot of the SQLite database
+# (db_<time>.sqlite3) into the data volume, then the whole volume (snapshot, keys, attachments) is exported as one tar
+# to /var/srv/media/backups/vaultwarden. Kept 14 days. Run by vaultwarden-backup.timer.
+[Unit]
+Description=Back up the Vaultwarden data
+Requires=vaultwarden.service
+After=vaultwarden.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'set -eu; d=/var/srv/media/backups/vaultwarden; mkdir -p "$d"; podman exec vaultwarden /vaultwarden backup; f="$d/vaultwarden-$(date -u +%%Y%%m%%dT%%H%%M%%SZ).tar"; podman volume export vaultwarden-data -o "$f.part" && mv "$f.part" "$f"; podman exec vaultwarden sh -c "ls -1t /data/db_*.sqlite3 | tail -n +3 | xargs -r rm -f"; find "$d" -name "vaultwarden-*.tar" -mtime +14 -delete; echo "vaultwarden-backup: $f"'
