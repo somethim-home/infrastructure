@@ -1,0 +1,6 @@
+# Traefik's Let's Encrypt account and certificates (acme.json, 0600), so a restart does not ask again.
+# Not backed up: a lost one is issued again.
+[Volume]
+VolumeName=traefik-acme
+User=65532
+Group=65532

@@ -1,0 +1,43 @@
+# Traefik's static settings on the home server (traefik.container). Copied by scripts/deploy-home.sh to
+# ~/.config/home/traefik/traefik.yml. No dashboard, no API, no access log, no podman socket: the routes are in
+# dynamic.yml (the file provider). RUNBOOK.md, "The entry point".
+global:
+  checkNewVersion: false
+  sendAnonymousUsage: false
+log:
+  level: INFO
+entryPoints:
+  # HTTPS from the tailnet (published as <tailnet address>:443, publish.conf). No port 80: DNS-01 needs none.
+  websecure:
+    address: ":8443"
+    http:
+      # Every router here: a Let's Encrypt certificate for its Host name, and the sec headers.
+      tls:
+        certResolver: letsencrypt
+      middlewares:
+        - sec@file
+    transport:
+      # Big uploads (Cinema) and long streams (video, websockets) must not be cut: no read or write deadline
+      # (Traefik's 60 s read timeout would end a big upload); idle keep-alive connections close after 10 minutes.
+      respondingTimeouts:
+        readTimeout: 0s
+        writeTimeout: 0s
+        idleTimeout: 600s
+  # The health check only, inside the container.
+  ping:
+    address: "127.0.0.1:8082"
+ping:
+  entryPoint: ping
+providers:
+  file:
+    filename: /etc/traefik/dynamic.yml
+certificatesResolvers:
+  letsencrypt:
+    acme:
+      storage: /acme/acme.json
+      # The token: CF_DNS_API_TOKEN_FILE (traefik.container).
+      dnsChallenge:
+        provider: cloudflare
+        resolvers:
+          - "1.1.1.1:53"
+          - "8.8.8.8:53"

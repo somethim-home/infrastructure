@@ -4,7 +4,7 @@ Ansible playbooks, Docker Compose stacks and shell scripts that run one person's
 
 - **home**, a PC on a home LAN running uCore (Fedora CoreOS, immutable) that runs, over Tailscale
   only, the owner's Home server (sign-in, Cinema, Library) and its PostgreSQL and Valkey as
-  rootless Podman Quadlet units, deployed by `scripts/deploy-home.sh` (no Ansible, no Python on
+  rootless Podman Quadlet units behind one Traefik entry point, deployed by `scripts/deploy-home.sh` (no Ansible, no Python on
   the host; [RUNBOOK.md, "Home server on uCore"](RUNBOOK.md#home-server-on-ucore)). Nothing on it
   listens on the internet. The Ubuntu/Docker description of the home host in the rest of this
   repository (sections marked "retired" in the RUNBOOK) is what ran before.
@@ -295,7 +295,7 @@ and host keys are checked everywhere.
 
 ```
 hosts/home/           the home host (uCore): quadlet/ units, systemd/ timer, home.env.example, secrets/ (gitignored)
-scripts/deploy-home.sh deploys hosts/home to core@home over ssh: secrets, units, restart what changed, health, tailscale serve
+scripts/deploy-home.sh deploys hosts/home to core@home over ssh: secrets, units, Traefik, restart what changed, DNS, health
 production.yml         facts about both hosts: infra_hosts (tailnet names, stacks), Ubuntu release, Docker major, domains, image repos, Cloudflare's ranges
 provision.yml          one host (-e infra_host=home|hetzner): owner's laptop, over the LAN or public address once, then over Tailscale
 release.yml            renders one host's release bundle on the runner; build-bundle.sh --host packs it

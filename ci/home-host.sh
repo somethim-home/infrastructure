@@ -7,6 +7,7 @@
 #
 # Prints "ok   ..." per case and stops with "FAIL ..." on the first failure.
 set -euo pipefail
+export LC_ALL=C # sort as bytes
 
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(dirname "$here")"
@@ -16,8 +17,26 @@ trap 'rm -rf "$work"' EXIT
 fail() { echo "FAIL $*"; exit 1; }
 ok() { echo "ok   $*"; }
 
-# Ports: home-server and the vault on the loopback only; nothing else publishes.
-[ "$(grep -h '^PublishPort=' "$q"/* | sort -u | tr '\n' ' ')" = "PublishPort=127.0.0.1:8080:8080 PublishPort=127.0.0.1:8222:80 " ] || fail "something publishes a port besides 127.0.0.1:8080 and 127.0.0.1:8222"
+t="$root/hosts/home/traefik"
+# Ports: Traefik is the one entry point. No unit publishes; Traefik's drop-in publishes 443 on the tailnet address only.
+! grep -q '^PublishPort=' "$q"/* || fail "a unit publishes a port (only Traefik's publish.conf may)"
+[ "$(grep -h '^PublishPort=' "$t/publish.conf")" = "PublishPort=TAILNET_IP:443:8443" ] || fail "Traefik does not publish exactly TAILNET_IP:443:8443"
+grep -q '^    address: ":8443"$' "$t/traefik.yml" || fail "Traefik's websecure entry point is not :8443"
+[ "$(grep -c '^    address:' "$t/traefik.yml")" = 2 ] || fail "Traefik has an entry point besides websecure and ping"
+grep -q '^    address: "127.0.0.1:8082"$' "$t/traefik.yml" || fail "Traefik's ping is not on the container's loopback"
+# Networks: the apps only on internal ones (plus home-server's route out); Traefik on edge and its own route out.
+grep -q '^Internal=true$' "$q/edge.network" || fail "the edge network is not internal"
+[ "$(grep -h '^Network=' "$q/home-server.container" | sort | tr '\n' ' ')" = "Network=backend.network Network=edge.network Network=home.network " ] || fail "home-server's networks are not edge, home and backend"
+[ "$(grep -h '^Network=' "$q/vaultwarden.container")" = "Network=edge.network" ] || fail "vaultwarden is on a network besides edge"
+[ "$(grep -h '^Network=' "$q/traefik.container" | sort | tr '\n' ' ')" = "Network=edge-out.network Network=edge.network " ] || fail "traefik's networks are not edge and edge-out"
+# Traefik: pinned, no dashboard or API, no container socket, routes from the file provider only.
+grep -hq '^Image=docker.io/library/traefik:v3[.0-9]*@sha256:[0-9a-f]\{64\}$' "$q/traefik.container" || fail "traefik is not v3 pinned by digest"
+! grep -v '^ *#' "$t/traefik.yml" | grep -Eq '^(api|accessLog):|dashboard|insecure|docker|podman' || fail "Traefik has its API, dashboard, access log or a container provider on"
+! grep -qF -e podman.sock -e docker.sock "$q"/*.container || fail "a unit mounts a container socket"
+grep -q 'sec@file' "$t/traefik.yml" || fail "the sec headers middleware is not on the entry point"
+grep -q 'contentTypeNosniff: true' "$t/dynamic.yml" || fail "the sec middleware does not stop MIME sniffing"
+grep -q 'env "HOME_PUBLIC_ORIGIN"' "$t/dynamic.yml" || fail "dynamic.yml does not take Home's name from HOME_PUBLIC_ORIGIN"
+grep -q 'env "DOMAIN"' "$t/dynamic.yml" || fail "dynamic.yml does not take the vault's name from DOMAIN"
 # postgres and valkey: only the internal network.
 for u in postgres valkey postgres-backup; do
   [ "$(grep -h '^Network=' "$q/$u.container")" = "Network=backend.network" ] || fail "$u is on a network besides backend"
@@ -29,8 +48,9 @@ grep -hq '^Image=docker.io/valkey/valkey:[0-9.]*-alpine@sha256:[0-9a-f]\{64\}$' 
 grep -hq '^Image=docker.io/vaultwarden/server:[0-9.]*-alpine@sha256:[0-9a-f]\{64\}$' "$q/vaultwarden.container" || fail "vaultwarden is not pinned by digest"
 grep -q '^Environment=SIGNUPS_ALLOWED=false$' "$q/vaultwarden.container" || fail "the vault lets anyone sign up"
 # No password in a unit or in the example settings.
-! grep -Eqi '(PASSWORD|KEY|TOKEN)=[^ ]' "$q"/*.container "$root/hosts/home/home.env.example" ||
-  { grep -Ei '(PASSWORD|KEY|TOKEN)=' "$q"/*.container "$root/hosts/home/home.env.example" | grep -v '_FILE=\|PASSWORD_FILE\|^[^:]*:Secret=' && fail "a secret value is in a unit"; true; }
+! grep -Eqi '(PASSWORD|KEY|TOKEN)=[^ ]' "$q"/*.container "$root/hosts/home/"*.env.example "$t"/* ||
+  { grep -Ei '(PASSWORD|KEY|TOKEN)=' "$q"/*.container "$root/hosts/home/"*.env.example "$t"/* | grep -v '_FILE=\|PASSWORD_FILE\|^[^:]*:Secret=' && fail "a secret value is in a unit"; true; }
+! grep -rEq 'ts\.net|100\.[0-9]+\.[0-9]+\.[0-9]+' "$q" "$t" "$root/hosts/home/"*.example || fail "a tailnet name or address is in the repository"
 grep -q '^AddDevice=nvidia.com/gpu=all$' "$q/home-server.container" || fail "home-server has no GPU through CDI"
 grep -q '^Volume=/var/srv/media/shows:/media/series:ro$' "$q/home-server.container" || fail "the series folder is not read only"
 ok "ports, networks, pins and secrets as intended"
@@ -39,11 +59,14 @@ gen=/usr/lib/systemd/system-generators/podman-system-generator
 if [ -x "$gen" ]; then
   mkdir "$work/units" && cp "$q"/* "$work/units/"
   mkdir "$work/units/home-server.container.d" && cp "$root/hosts/home/quadlet-optional/tmdb.conf" "$work/units/home-server.container.d/"
+  mkdir "$work/units/traefik.container.d" && sed 's/TAILNET_IP/100.64.0.1/' "$t/publish.conf" >"$work/units/traefik.container.d/publish.conf"
   QUADLET_UNIT_DIRS="$work/units" "$gen" --user --dryrun >"$work/q.log" 2>&1 || { cat "$work/q.log"; fail "Quadlet rejects the units"; }
   ! grep -q '^quadlet-generator.*\(Warning\|Error\)' "$work/q.log" || { cat "$work/q.log"; fail "Quadlet warns about the units"; }
-  for s in home-server postgres valkey postgres-backup vaultwarden; do grep -q -- "---$s.service---" "$work/q.log" || fail "no $s.service generated"; done
+  for s in home-server postgres valkey postgres-backup vaultwarden traefik; do grep -q -- "---$s.service---" "$work/q.log" || fail "no $s.service generated"; done
   grep -q 'HOME_TMDB_READ_TOKEN_FILE' "$work/q.log" || fail "the TMDB drop-in did not merge"
-  ok "Quadlet generates the five services"
+  grep -q -- '--publish 100.64.0.1:443:8443' "$work/q.log" || fail "Traefik's publish drop-in did not merge"
+  [ "$(grep -c -- '--publish' "$work/q.log")" = 1 ] || fail "a service besides traefik publishes a port"
+  ok "Quadlet generates the six services; only traefik publishes"
 else
   echo "skip Quadlet dry run: $gen is not installed"
 fi
@@ -52,12 +75,22 @@ fi
 mkdir -p "$work/r/scripts" "$work/r/hosts/home/secrets"
 cp "$root/scripts/deploy-home.sh" "$work/r/scripts/"
 cp -r "$q" "$work/r/hosts/home/quadlet"
+cp -r "$t" "$work/r/hosts/home/traefik"
 sed -e 's/example-tailnet/mytailnet/' -e 's/example\.com/mydomain.org/' "$root/hosts/home/home.env.example" >"$work/r/hosts/home/home.env"
-sed -e 's/<tailnet>/mytailnet/' "$root/hosts/home/vaultwarden.env.example" >"$work/r/hosts/home/vaultwarden.env"
+cp "$root/hosts/home/vaultwarden.env.example" "$work/r/hosts/home/vaultwarden.env"
 if bash "$work/r/scripts/deploy-home.sh" --check >/dev/null 2>&1; then fail "--check passed without secrets"; fi
 printf 'smtp-pass-123456' >"$work/r/hosts/home/secrets/smtp-password"
+printf 'cf-token-throwaway-123456' >"$work/r/hosts/home/secrets/cloudflare-dns-token"
 bash "$work/r/scripts/deploy-home.sh" --init-secrets --check >"$work/c.log" 2>&1 || { cat "$work/c.log"; fail "--init-secrets --check failed"; }
 for f in secret-key data-key postgres-password valkey-password; do [ -s "$work/r/hosts/home/secrets/$f" ] || fail "$f was not made"; done
 [ "$(stat -c %a "$work/r/hosts/home/secrets/data-key")" = 600 ] || fail "a secret is not 0600"
 ! grep -rqF "$(cat "$work/r/hosts/home/secrets/postgres-password")" "$work/c.log" || fail "a secret reached the output"
 ok "deploy-home.sh --check, --init-secrets, and no secret in the output"
+# One name for both apps, or a tailnet name, is refused.
+cp "$work/r/hosts/home/vaultwarden.env" "$work/vw.env"
+sed -n 's/^HOME_PUBLIC_ORIGIN=/DOMAIN=/p' "$work/r/hosts/home/home.env" >"$work/r/hosts/home/vaultwarden.env"
+if bash "$work/r/scripts/deploy-home.sh" --check >/dev/null 2>&1; then fail "--check passed with one name for Home and the vault"; fi
+printf 'DOMAIN=https://home.mytailnet.ts.net\n' >"$work/r/hosts/home/vaultwarden.env"
+if bash "$work/r/scripts/deploy-home.sh" --check >/dev/null 2>&1; then fail "--check passed with a tailnet name"; fi
+cp "$work/vw.env" "$work/r/hosts/home/vaultwarden.env"
+ok "deploy-home.sh --check refuses one name for two apps, and tailnet names"

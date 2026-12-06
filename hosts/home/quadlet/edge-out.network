@@ -1,0 +1,3 @@
+# Traefik's route out, for Let's Encrypt and Cloudflare's API (the DNS-01 challenge). Nothing else is on it.
+[Network]
+NetworkName=edge-out

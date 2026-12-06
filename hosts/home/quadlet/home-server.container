@@ -1,6 +1,6 @@
 # The Home server (sign-in, Cinema, Library; the backend of Medley) as a rootless Podman Quadlet.
-# Based on deploy/podman/home-server.container in the home repository. Published on 127.0.0.1
-# only; `tailscale serve` puts it on the tailnet over HTTPS (RUNBOOK.md, "Home server on uCore").
+# Based on deploy/podman/home-server.container in the home repository. Publishes no port: Traefik (traefik.container)
+# reaches it over the internal `edge` network and is the only way in (RUNBOOK.md, "The entry point").
 [Unit]
 Description=Home server
 Documentation=https://github.com/somethim-home/home
@@ -15,10 +15,10 @@ Image=ghcr.io/somethim-home/home-server:latest
 # podman-auto-update.timer pulls a newer :latest and restarts the unit, rolling back if the new
 # container does not come up healthy.
 AutoUpdate=registry
-# home: a route out (mail, TMDB, Gutenberg). backend: postgres and valkey, internal.
+# edge: Traefik, internal. home: a route out (mail, TMDB, Gutenberg). backend: postgres and valkey, internal.
+Network=edge.network
 Network=home.network
 Network=backend.network
-PublishPort=127.0.0.1:8080:8080
 
 # The container's 65532 is the host user (core), so the media folders it writes belong to core
 # and need no group or ACL. Uncomment nothing else: the root is read-only, no capabilities.

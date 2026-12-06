@@ -1,0 +1,41 @@
+# The routes of the home server's Traefik (the file provider; Traefik reloads it on change). Copied by
+# scripts/deploy-home.sh to ~/.config/home/traefik/dynamic.yml. The host names are not here: they come from the apps'
+# own settings in Traefik's environment (traefik.container), so each is set once, in the ignored files:
+#   HOME_PUBLIC_ORIGIN (hosts/home/home.env)        -> home-server
+#   DOMAIN             (hosts/home/vaultwarden.env)  -> vaultwarden
+http:
+  routers:
+    home:
+      rule: "Host(`{{ (urlParse (env "HOME_PUBLIC_ORIGIN")).hostname }}`)"
+      entryPoints: [websecure]
+      service: home-server
+    vault:
+      rule: "Host(`{{ (urlParse (env "DOMAIN")).hostname }}`)"
+      entryPoints: [websecure]
+      service: vaultwarden
+  middlewares:
+    # As in the work projects: no MIME sniffing, no server banners; HSTS, since the names are HTTPS only.
+    sec:
+      headers:
+        contentTypeNosniff: true
+        stsSeconds: 31536000
+        customResponseHeaders:
+          Server: ""
+          X-Powered-By: ""
+  services:
+    # The containers on the edge network. home-server's port is the one in HOME_SERVER_ADDR (home.env);
+    # Vaultwarden listens on its image's port 80.
+    home-server:
+      loadBalancer:
+        servers:
+          - url: "http://home-server:{{ splitList ":" (env "HOME_SERVER_ADDR") | last }}"
+    vaultwarden:
+      loadBalancer:
+        servers:
+          - url: "http://vaultwarden:80"
+tls:
+  options:
+    default:
+      minVersion: VersionTLS12
+      # A name that has no router gets no certificate (no default one is shown).
+      sniStrict: true

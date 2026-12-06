@@ -1,6 +1,6 @@
 # Vaultwarden: the password vault (a Bitwarden-compatible server; the Bitwarden apps and browser extensions connect to
-# it). Published on 127.0.0.1:8222 only; `tailscale serve` puts it on the tailnet over HTTPS on port 8443
-# (https://home.<tailnet>.ts.net:8443; 443 is home-server's). DOMAIN comes from ~/.config/home/vaultwarden.env
+# it). Publishes no port and has no route out: only on the internal `edge` network, where Traefik (traefik.container)
+# serves it as https://vault.<domain> (RUNBOOK.md, "The entry point"). DOMAIN comes from ~/.config/home/vaultwarden.env
 # (hosts/home/vaultwarden.env, not committed). No admin page (no ADMIN_TOKEN); the settings are this file.
 # Backups: vaultwarden-backup.timer (nightly, to the media disk). 1.37.5-alpine, pinned by digest; move it by hand.
 [Unit]
@@ -11,7 +11,7 @@ After=network-online.target
 [Container]
 ContainerName=vaultwarden
 Image=docker.io/vaultwarden/server:1.37.5-alpine@sha256:bda2ee084beddcb179ca433a2c24a548205fef9d3807319e3d27aed02eeed3ce
-PublishPort=127.0.0.1:8222:80
+Network=edge.network
 ReadOnly=true
 DropCapability=ALL
 AddCapability=CHOWN DAC_OVERRIDE FOWNER SETGID SETUID NET_BIND_SERVICE
@@ -24,6 +24,8 @@ Environment=SIGNUPS_ALLOWED=false
 Environment=INVITATIONS_ALLOWED=false
 Environment=PASSWORD_HINTS_ALLOWED=false
 Environment=SHOW_PASSWORD_HINT=false
+# No route out, so no website icons are fetched: no third party learns the sites in the vault (RUNBOOK.md, "Password vault").
+Environment=DISABLE_ICON_DOWNLOAD=true
 HealthCmd=/healthcheck.sh
 HealthInterval=30s
 HealthTimeout=5s

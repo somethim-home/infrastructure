@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Deploys the Home server stack to the home host (uCore, user core) over SSH, idempotently:
-# Quadlet units and settings from hosts/home/, podman secrets from hosts/home/secrets/, then
-# daemon-reload, start (restart only what changed) and a health check. Needs no Ansible and no
-# Python on the host. Never prints or logs a secret; secrets travel on ssh's stdin.
+# Quadlet units, Traefik's files and settings from hosts/home/, podman secrets from hosts/home/secrets/,
+# then daemon-reload, start (restart only what changed), the DNS records of the app names (Cloudflare's
+# API, A records to the host's tailnet address) and a health check through Traefik, the one entry
+# point. Needs no Ansible and no Python on the host. Never prints or logs a secret; secrets travel on
+# ssh's stdin (to the host) or a file descriptor (to Cloudflare).
 #
 #   scripts/deploy-home.sh              deploy
 #   scripts/deploy-home.sh --init-secrets   first make the generated secrets that are missing
@@ -41,7 +43,12 @@ remote() { ssh "${ssh_opts[@]}" "$target" "$@"; }
 # Secrets: file in hosts/home/secrets/ -> podman secret. Required unless marked optional;
 # "gen" ones are made by --init-secrets (hex, so they fit a URL).
 generated=(secret-key data-key postgres-password valkey-password)
-required=(secret-key data-key smtp-password postgres-password valkey-password)
+required=(secret-key data-key smtp-password postgres-password valkey-password cloudflare-dns-token)
+# Traefik's published port: the template's TAILNET_IP becomes the host's `tailscale ip -4`.
+publish_conf="$host_dir/traefik/publish.conf"
+tailnet_ip_mark=TAILNET_IP
+check_ip=100.64.0.1 # a stand-in address for --check's dry run
+https_port=443
 
 make_secret() { # make_secret <file>: 32 random bytes, base64 (the keys) or hex (the passwords)
   local name="$1" file="$secrets_dir/$1"
@@ -62,10 +69,21 @@ fi
 # ---- local checks (also --check) ----
 [ -f "$host_dir/home.env" ] || die "hosts/home/home.env is missing (copy home.env.example and edit it)"
 grep -q 'example\.com\|example-tailnet' "$host_dir/home.env" && die "hosts/home/home.env still holds example values"
-[ -f "$host_dir/vaultwarden.env" ] || die "hosts/home/vaultwarden.env is missing (copy vaultwarden.env.example and set the tailnet)"
-grep -q '<tailnet>' "$host_dir/vaultwarden.env" && die "hosts/home/vaultwarden.env still holds <tailnet>"
+[ -f "$host_dir/vaultwarden.env" ] || die "hosts/home/vaultwarden.env is missing (copy vaultwarden.env.example)"
+# The app names, each set once: Home's public origin and the vault's DOMAIN. Traefik routes them, the DNS step
+# points them at the host.
+setting() { sed -n "s/^$2=//p" "$host_dir/$1" | tail -n 1; }
+host_of() { local u="${1#https://}"; u="${u%%/*}"; printf '%s' "${u%%:*}"; } # https://name[:port][/path] -> name
+home_origin="$(setting home.env HOME_PUBLIC_ORIGIN)"
+vault_origin="$(setting vaultwarden.env DOMAIN)"
+case "$home_origin" in https://?*) ;; *) die "HOME_PUBLIC_ORIGIN in hosts/home/home.env must be https://<name>" ;; esac
+case "$vault_origin" in https://?*) ;; *) die "DOMAIN in hosts/home/vaultwarden.env must be https://<name>" ;; esac
+home_host="$(host_of "$home_origin")"
+vault_host="$(host_of "$vault_origin")"
+[ "$home_host" != "$vault_host" ] || die "Home and the vault need two different names (HOME_PUBLIC_ORIGIN, DOMAIN)"
+case "$home_host$vault_host" in *.ts.net*) die "the app names are tailnet names; they are names under your domain now (RUNBOOK.md, \"The entry point\")" ;; esac
 for name in "${required[@]}"; do
-  [ -s "$secrets_dir/$name" ] || die "hosts/home/secrets/$name is missing or empty (./scripts/deploy-home.sh --init-secrets makes all but smtp-password)"
+  [ -s "$secrets_dir/$name" ] || die "hosts/home/secrets/$name is missing or empty (./scripts/deploy-home.sh --init-secrets makes all but smtp-password and cloudflare-dns-token)"
 done
 for name in postgres-password valkey-password; do
   grep -Eqx '[A-Za-z0-9]{32,}' "$secrets_dir/$name" || die "hosts/home/secrets/$name must be 32+ letters and digits only (it goes into a URL)"
@@ -85,6 +103,8 @@ if [ "$check" = 1 ]; then
     tmp="$(mktemp -d)"
     trap 'rm -rf "$tmp"' EXIT
     cp "$host_dir"/quadlet/* "$tmp/"
+    mkdir "$tmp/traefik.container.d"
+    sed "s/$tailnet_ip_mark/$check_ip/" "$publish_conf" >"$tmp/traefik.container.d/publish.conf"
     QUADLET_UNIT_DIRS="$tmp" "$gen" --user --dryrun >/dev/null 2>"$tmp.err" || { cat "$tmp.err" >&2; die "Quadlet rejects the units"; }
     rm -f "$tmp.err"
     log "Quadlet accepts the units"
@@ -100,13 +120,14 @@ secret_value() {
     home-data-key) cat "$secrets_dir/data-key" ;;
     home-smtp-password) cat "$secrets_dir/smtp-password" ;;
     home-tmdb-read-token) cat "$secrets_dir/tmdb-read-token" ;;
+    cloudflare-dns-token) cat "$secrets_dir/cloudflare-dns-token" ;;
     postgres-password) cat "$secrets_dir/postgres-password" ;;
     valkey-password) cat "$secrets_dir/valkey-password" ;;
     home-database-url) printf 'postgres://home:%s@postgres:5432/home' "$(cat "$secrets_dir/postgres-password")" ;;
     home-valkey-url) printf 'redis://:%s@valkey:6379/0' "$(cat "$secrets_dir/valkey-password")" ;;
   esac
 }
-secret_names=(home-secret-key home-data-key home-smtp-password postgres-password valkey-password home-database-url home-valkey-url)
+secret_names=(home-secret-key home-data-key home-smtp-password postgres-password valkey-password home-database-url home-valkey-url cloudflare-dns-token)
 [ -s "$secrets_dir/tmdb-read-token" ] && secret_names+=(home-tmdb-read-token)
 
 digest() { # a salted digest of one secret's value, stored on the host to see what changed
@@ -121,7 +142,17 @@ remote 'command -v podman >/dev/null' || die "podman is not on the host"
 if ! remote 'nvidia-ctk cdi list 2>/dev/null' | grep -qx 'nvidia.com/gpu=all'; then
   die "no CDI spec for the GPU: on the host run sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml (RUNBOOK.md, first boot)"
 fi
-remote 'mkdir -p ~/.config/containers/systemd/home-server.container.d ~/.config/home ~/.config/systemd/user && chmod 700 ~/.config/home'
+for tool in jq curl; do command -v "$tool" >/dev/null || die "$tool is needed here (the DNS step)"; done
+# Rootless Podman binds 443 only when the host allows it (hosts/home/sysctl/, once as root).
+[ "$(remote 'sysctl -n net.ipv4.ip_unprivileged_port_start')" -le "$https_port" ] ||
+  die "the host does not let core bind $https_port: sudo install -m 644 hosts/home/sysctl/90-unprivileged-ports.conf to /etc/sysctl.d/ and sudo sysctl --system (RUNBOOK.md, \"Install, once\")"
+tailnet_ip="$(remote 'tailscale ip -4' | head -n 1)"
+[[ "$tailnet_ip" =~ ^100\.[0-9.]+$ ]] || die "the host has no tailnet address (sudo tailscale up on the host)"
+# tailscale serve would take 443 on the tailnet address before Traefik sees it (the setup before Traefik used it).
+if remote 'tailscale serve status 2>/dev/null' | grep -q 'proxy'; then
+  die "tailscale serve is still on: run sudo tailscale serve reset on the host (Traefik is the entry point now)"
+fi
+remote 'mkdir -p ~/.config/containers/systemd/home-server.container.d ~/.config/containers/systemd/traefik.container.d ~/.config/home/traefik ~/.config/home ~/.config/systemd/user && chmod 700 ~/.config/home'
 for d in movies shows; do
   remote "test -d /var/srv/media/$d" || die "/var/srv/media/$d does not exist (is the media disk mounted at /var/srv/media?)"
 done
@@ -163,11 +194,13 @@ else
 fi
 
 log "units and settings"
-units_hash="$(cd "$host_dir" && cat quadlet/* systemd/* home.env vaultwarden.env quadlet-optional/tmdb.conf | sha256sum | cut -d' ' -f1)"
+units_hash="$(cd "$host_dir" && { cat quadlet/* systemd/* traefik/* home.env vaultwarden.env quadlet-optional/tmdb.conf; echo "$tailnet_ip"; } | sha256sum | cut -d' ' -f1)"
 note units "$units_hash"
 if [ "$(old units)" != "$units_hash" ]; then changed=1; fi
 (cd "$host_dir/quadlet" && tar -c .) | remote 'tar -x -C ~/.config/containers/systemd --no-same-owner'
 (cd "$host_dir/systemd" && tar -c .) | remote 'tar -x -C ~/.config/systemd/user --no-same-owner'
+(cd "$host_dir/traefik" && tar -c traefik.yml dynamic.yml) | remote 'tar -x -C ~/.config/home/traefik --no-same-owner'
+sed "s/$tailnet_ip_mark/$tailnet_ip/" "$publish_conf" | remote 'cat > ~/.config/containers/systemd/traefik.container.d/publish.conf'
 remote 'cat > ~/.config/home/home.env && chmod 600 ~/.config/home/home.env' <"$host_dir/home.env"
 remote 'cat > ~/.config/home/vaultwarden.env && chmod 600 ~/.config/home/vaultwarden.env' <"$host_dir/vaultwarden.env"
 
@@ -179,28 +212,59 @@ action=start
 remote "systemctl --user $action postgres.service valkey.service" || die "postgres or valkey did not start (journalctl --user -u postgres)"
 remote "systemctl --user $action vaultwarden.service" || die "vaultwarden did not start (journalctl --user -u vaultwarden)"
 remote "systemctl --user $action home-server.service" || die "home-server did not start: if the image pull is denied, podman login ghcr.io on the host (journalctl --user -u home-server)"
+remote "systemctl --user $action traefik.service" || die "traefik did not start (journalctl --user -u traefik)"
 remote 'systemctl --user enable --now postgres-backup.timer vaultwarden-backup.timer podman-auto-update.timer' >/dev/null
+
+# ---- DNS: each app name is an A record (DNS only, not proxied) to the host's tailnet address ----
+# Off the tailnet that address leads nowhere. Created when missing, corrected when it differs, else left.
+cf() { # cf <method> <path> [json]: Cloudflare's API; the token goes in on a file descriptor, never a command line
+  curl -fsS --max-time 20 -X "$1" -H @<(printf 'Authorization: Bearer %s\n' "$(cat "$secrets_dir/cloudflare-dns-token")") \
+    -H 'Content-Type: application/json' ${3:+--data "$3"} "https://api.cloudflare.com/client/v4$2"
+}
+dns_record() { # dns_record <name>
+  local name="$1" zone_id rec body
+  zone_id="$(cf GET '/zones?per_page=50' | jq -r --arg n "$name" '[.result[] | select(.name as $z | $n == $z or ($n | endswith("." + $z)))][0].id // empty')" ||
+    die "Cloudflare refused the token (hosts/home/secrets/cloudflare-dns-token; RUNBOOK.md, \"The entry point\")"
+  [ -n "$zone_id" ] || die "the Cloudflare token sees no zone for $name (it needs Zone Read and DNS Edit on that zone)"
+  rec="$(cf GET "/zones/$zone_id/dns_records?type=A&name=$name" | jq -c '.result[0] // empty')" || die "Cloudflare: cannot read the records of $name"
+  body="$(jq -nc --arg n "$name" --arg ip "$tailnet_ip" '{type: "A", name: $n, content: $ip, proxied: false, ttl: 1, comment: "tailnet only: Traefik on the home server (scripts/deploy-home.sh)"}')"
+  if [ -z "$rec" ]; then
+    cf POST "/zones/$zone_id/dns_records" "$body" >/dev/null || die "Cloudflare: cannot create the record of $name"
+    log "DNS $name: created"
+  elif [ "$(jq -r '"\(.content) \(.proxied)"' <<<"$rec")" != "$tailnet_ip false" ]; then
+    cf PUT "/zones/$zone_id/dns_records/$(jq -r .id <<<"$rec")" "$body" >/dev/null || die "Cloudflare: cannot update the record of $name"
+    log "DNS $name: corrected to the tailnet address"
+  fi
+}
+log "DNS"
+for name in "$home_host" "$vault_host"; do dns_record "$name"; done
 
 log "health"
 ok=0
 for _ in $(seq 1 30); do
-  if remote 'curl -fsS --max-time 5 http://127.0.0.1:8080/healthz >/dev/null' 2>/dev/null; then ok=1; break; fi
+  if remote 'podman healthcheck run home-server' >/dev/null 2>&1; then ok=1; break; fi
   sleep 5
 done
-[ "$ok" = 1 ] || die "http://127.0.0.1:8080/healthz does not answer on the host (journalctl --user -u home-server)"
+[ "$ok" = 1 ] || die "home-server is not healthy (journalctl --user -u home-server)"
 remote 'podman exec postgres pg_isready -U home -d home' >/dev/null || die "postgres is not ready"
 remote 'podman healthcheck run valkey' >/dev/null || die "valkey is not healthy"
-remote 'curl -fsS --max-time 5 http://127.0.0.1:8222/alive >/dev/null' || die "vaultwarden does not answer on the host (journalctl --user -u vaultwarden)"
-log "home-server, postgres, valkey and vaultwarden are healthy"
-
-# tailscale serve: the tailnet address, HTTPS with the tailnet certificate. Idempotent.
-if remote 'tailscale serve --bg --https=443 http://127.0.0.1:8080' >/dev/null 2>&1; then
-  log "tailscale serve is on: $(remote 'tailscale serve status 2>/dev/null | head -n 1' || true)"
-else
-  log "WARNING: tailscale serve could not be set (run once on the host: sudo tailscale set --operator=\$USER, then deploy again)"
-fi
-# The password vault on its own HTTPS port of the same name (443 is home-server's).
-remote 'tailscale serve --bg --https=8443 http://127.0.0.1:8222' >/dev/null 2>&1 || log "WARNING: tailscale serve for the vault (port 8443) could not be set"
+remote 'podman healthcheck run vaultwarden' >/dev/null || die "vaultwarden is not healthy (journalctl --user -u vaultwarden)"
+remote 'podman healthcheck run traefik' >/dev/null || die "traefik is not healthy (journalctl --user -u traefik)"
+# Through the entry point, as a tailnet device sees it: the name, a trusted certificate, the app behind it. The first
+# certificate can take a few minutes (DNS-01).
+through_traefik() { # through_traefik <name> <path>
+  remote "curl -fsS --max-time 10 -o /dev/null --resolve '$1:$https_port:$tailnet_ip' 'https://$1:$https_port$2'" 2>/dev/null
+}
+wait_through_traefik() { # wait_through_traefik <name> <path>
+  for _ in $(seq 1 60); do
+    through_traefik "$1" "$2" && return 0
+    sleep 5
+  done
+  die "https://$1$2 does not answer through Traefik with a trusted certificate (journalctl --user -u traefik: a refused token, a missing route)"
+}
+wait_through_traefik "$home_host" /healthz
+wait_through_traefik "$vault_host" /alive
+log "home-server, postgres, valkey, vaultwarden and traefik are healthy; https://$home_host and https://$vault_host answer"
 
 printf '%s' "$new_state" | remote 'cat > ~/.config/home/deployed.state && chmod 600 ~/.config/home/deployed.state'
 log "done"
