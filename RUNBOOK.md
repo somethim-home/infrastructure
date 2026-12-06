@@ -29,7 +29,7 @@ for the account the Ubuntu installer creates; use yours.
 | [The entry point](#the-entry-point) | Traefik, the names, the DNS records and the Cloudflare token |
 | [Testing on the laptop](#testing-on-the-laptop) | the laptop, until the home host is reinstalled |
 | [Password vault](#password-vault) | the home server (a test copy on the laptop), your devices |
-| [Ollama](#ollama) | the old box and the home server: move the models |
+| [Local language model (llama.cpp)](#local-language-model-llamacpp) | the home server |
 | [Server monitor](#server-monitor) | the home server, your browser |
 | [Snowflake proxy](#snowflake-proxy) | the home server |
 | [1. What you need](#1-what-you-need) | anywhere |
@@ -75,7 +75,8 @@ All units are rootless Quadlet units of `core` (`hosts/home/quadlet/`):
 | `traefik` | the one entry point (Traefik 3.7, digest-pinned), certificates in volume `traefik-acme` | HTTPS on port 443 of the tailnet address only |
 | `home-server` | Home (sign-in, Cinema, Library); GPU through CDI; the backend for Medley | `traefik` only, as `https://home.<domain>` (internal `edge` network) |
 | `vaultwarden` | the password vault (Vaultwarden 1.37.5, digest-pinned), volume `vaultwarden-data` | `traefik` only, as `https://vault.<domain>` (internal `edge` network) |
-| `ollama` | the local AI models (Ollama 0.40.4, digest-pinned); GPU through CDI; volume `ollama-models` | `home-server` only (internal `ollama` network); no Traefik route |
+| `llama-server` | the local language model (llama.cpp v1.1.1, digest-pinned), an OpenAI-compatible API; GPU through CDI; volume `llama-models` (read only) | `home-server` only (internal `llama` network); no Traefik route |
+| `llama-model` | one time, before `llama-server`: downloads the pinned model file into `llama-models` and checks its sha256 | nothing; outgoing connections only (its own `llama-download` network) |
 | `beszel` | the server monitor hub (Beszel 0.21.0, digest-pinned), volume `beszel-data` | `traefik` only, as `https://home.<domain>/monitor` (internal `edge` network) |
 | `beszel-agent` | the monitor agent (host, disks, GPU, containers), volume `beszel-agent-data` | nothing; it connects to the hub (internal `beszel` network) |
 | `beszel-socket-proxy` | four read-only Podman API calls for the agent | `beszel-agent` only (internal `beszel-socket` network) |
@@ -94,7 +95,7 @@ when the image comes from `somethim/medley`.
 ### The entry point
 
 Traefik is the only way into the home server. It is the only unit with a published port. The apps
-publish no port. Traefik reaches them on the internal `edge` network. Of the apps, only `home-server`, `ollama` and `snowflake`
+publish no port. Traefik reaches them on the internal `edge` network. Of the apps, only `home-server`, the model download `llama-model` and `snowflake`
 have a route out, each on a network of its own. This is the same
 design as the work projects: one router in front, internal networks behind it.
 
@@ -108,7 +109,7 @@ the work projects. Traefik gives that. Tailscale stays the connection: Traefik l
 
 - **Names.** `https://home.arbikullakshi.com` goes to `home-server`. `https://vault.arbikullakshi.com` goes to `vaultwarden`.
 - **Monitor.** The path `/monitor` of Home's name goes to `beszel`. `HOME_MONITOR_PATH` in `hosts/home/home.env` sets the path.
-- **Ollama.** Ollama has no name and no route. It has no authentication, so only `home-server` can connect to it.
+- **Language model.** `llama-server` has no name and no route. It has no authentication, so only `home-server` can connect to it.
 - **Where the names live.** Each name has one place: `HOME_PUBLIC_ORIGIN` in `hosts/home/home.env`, and `DOMAIN` in `hosts/home/vaultwarden.env`.
 - **Routes.** Traefik reads the two settings from its environment. `hosts/home/traefik/dynamic.yml` makes one route for each name.
 - **Configuration.** Traefik uses its file provider. There is no podman socket, no dashboard, no API and no access log.
@@ -128,13 +129,13 @@ The networks:
 | `edge-out` | no | `traefik` | Let's Encrypt and Cloudflare's API |
 | `home` | no | `home-server` | mail (Resend), TMDB, Gutenberg |
 | `backend` | yes | `home-server`, `postgres`, `valkey`, `postgres-backup` | the database and the cache |
-| `ollama` | yes | `home-server`, `ollama` | Home connects to Ollama (`HOME_OLLAMA_URL`) |
-| `ollama-out` | no | `ollama` | model downloads (`ollama pull`) |
+| `llama` | yes | `home-server`, `llama-server` | Home connects to the language model (`HOME_LLM_URL`) |
+| `llama-download` | no | `llama-model` | the model download from Hugging Face |
 | `beszel` | yes | `beszel`, `beszel-agent`, `beszel-pair` | the agent connects to the hub |
 | `beszel-socket` | yes | `beszel-agent`, `beszel-socket-proxy` | container data, read only |
 | `snowflake` | no | `snowflake` | the Tor broker, the users and the Tor bridge |
 
-Each network with a route out has one unit on it. No other unit can connect to Ollama or to the Snowflake proxy
+Each network with a route out has one unit on it. No other unit can connect to the model download or to the Snowflake proxy
 through it.
 
 The vault has no route out. It needs none: it sends no mail, and the HIBP check is off. With no route
@@ -217,7 +218,7 @@ write the folders that `core` owns, and no folder needs `chmod 777`. The series 
 ```bash
 cp hosts/home/home.env.example hosts/home/home.env     # set the owner address and mail; HOME_PUBLIC_ORIGIN is Home's name
 cp hosts/home/vaultwarden.env.example hosts/home/vaultwarden.env   # DOMAIN is the vault's name
-cp hosts/home/ollama.env.example hosts/home/ollama.env             # Ollama's port and browser origins
+cp hosts/home/llama.env.example hosts/home/llama.env               # the language model, its pin and its flags
 ./scripts/deploy-home.sh --init-secrets                # makes secret-key, data-key, postgres-password, valkey-password,
                                                        # beszel-password (the monitor login), beszel-agent-token
 printf %s 'the Resend API key' > hosts/home/secrets/smtp-password     # yours to supply (optional: secrets/tmdb-read-token)
@@ -226,7 +227,7 @@ printf %s 'the Resend API key' > hosts/home/secrets/smtp-password     # yours to
 ./scripts/deploy-home.sh                               # the deploy
 ```
 
-Git ignores `hosts/home/home.env`, `hosts/home/vaultwarden.env`, `hosts/home/ollama.env` and `hosts/home/secrets/*`. Keep a copy of
+Git ignores `hosts/home/home.env`, `hosts/home/vaultwarden.env`, `hosts/home/llama.env` and `hosts/home/secrets/*`. Keep a copy of
 the secret files in the password vault. **`data-key` seals every enrolled second factor. A new
 `data-key` locks everyone out.** The script does not replace a `home-data-key` or `home-secret-key`
 that is on the host with different content. Only `--force-keys` lets it do that.
@@ -241,9 +242,11 @@ It does these steps:
 5. It writes Traefik's published port with the tailnet address of the host.
 6. It runs `systemctl --user daemon-reload`.
 7. It restarts the services only when something changed. Otherwise it runs `start`, which does nothing.
+   It restarts `llama-server` only when its own files changed. It waits for the model download and shows the progress.
 8. It enables the backup timers, `podman-auto-update.timer` and `podman.socket` (for the monitor's proxy).
 9. It makes or corrects the two DNS records.
-10. It runs the health check of each container. It shows a warning if Ollama found no GPU.
+10. It runs the health check of each container. It asks `llama-server` for one token on the `llama` network.
+    It shows a warning if `llama-server` found no CUDA device.
 11. It opens `/healthz`, `/alive` and `/monitor/api/health` through Traefik with the real names and a trusted certificate.
 
 `podman-auto-update.timer` pulls a newer `home-server:latest` each day. It rolls back an image that is
@@ -252,14 +255,14 @@ not healthy. The first certificate can take some minutes. The deploy waits up to
 ### Check it
 
 ```bash
-ssh core@home 'systemctl --user status traefik home-server vaultwarden postgres valkey ollama beszel beszel-agent snowflake'
+ssh core@home 'systemctl --user status traefik home-server vaultwarden postgres valkey llama-server beszel beszel-agent snowflake'
 ssh core@home 'systemctl --user list-timers'
 ssh core@home 'podman healthcheck run traefik; podman healthcheck run home-server; podman exec postgres pg_isready -U home -d home'
 ssh core@home "podman ps --format '{{.Names}} {{.Ports}}'"   # only traefik has a port: <tailnet address>:443->8443
 curl -fsS https://home.arbikullakshi.com/healthz           # from any tailnet device
 curl -fsS https://vault.arbikullakshi.com/alive
 curl -fsS https://home.arbikullakshi.com/monitor/api/health
-ssh core@home 'podman exec ollama ollama list'              # the models
+ssh core@home nvidia-smi                                   # the GPU memory of llama-server and Cinema
 ssh core@home 'systemctl --user start postgres-backup.service; ls /var/srv/media/backups/postgres'
 ssh core@home 'journalctl --user -u traefik -n 50'         # a refused token, a missing route; also -u home-server
 ```
@@ -352,58 +355,132 @@ The passkey that unlocks the vault itself (if you add one) is bound to the addre
 **Remove 1Password** only when you are sure the vault works: its autostart file, its key binding in cachyos-dotfiles,
 its packages and its extension. The backup passphrase in the cachyos-dotfiles docs moves to the vault.
 
-### Ollama
+### Local language model (llama.cpp)
 
-Ollama runs the local AI models on the GPU. Ollama has no authentication. So it publishes no port and has no
-Traefik route. Only `home-server` can connect to it, on the internal `ollama` network, at `HOME_OLLAMA_URL`.
-An AI page in the Home app will use it later.
+`llama-server` (llama.cpp) runs one language model on the GPU. Its API is compatible with the OpenAI API, at `/v1`.
+Home connects to it at `HOME_LLM_URL` (`http://llama-server:8080`). The AI page of the owner in Home will use it.
 
-Ollama has its own route out, the `ollama-out` network. It uses
-that route only to download models.
+- **Access:** `llama-server` has no authentication. It publishes no port. It has no Traefik route and no DNS name.
+- **Network:** only `home-server` can connect to it, on the internal `llama` network.
+- **No route out:** `llama-server` has no route out. The one-time unit `llama-model` downloads the model before `llama-server` starts.
+- **Download network:** `llama-model` is the only unit on the `llama-download` network.
+- **Image:** `ghcr.io/ggml-org/llama.cpp:server-cuda-v1.1.1`, pinned by digest. It has the Inkling 2 loop architecture (llama.cpp PR #32694).
+- **GPU:** the RTX 2060 (12 GB, compute 7.5) through CDI, as for `home-server`.
+- **First start:** the image has PTX code for compute 7.5, not compiled code. The driver compiles it at each start, so a start can take some minutes.
+- **Settings:** `hosts/home/llama.env` (not in Git). Copy `llama.env.example`. Each `LLAMA_ARG_*` line is a flag of `llama-server`.
+- **Port:** `LLAMA_ARG_PORT` sets the port. `HOME_LLM_URL` (`hosts/home/home.env`) must be `http://llama-server:<that port>`. The deploy checks this.
+- **Built-in pages:** the chat page (`LLAMA_ARG_UI=false`) and `/metrics` (`LLAMA_ARG_ENDPOINT_METRICS=false`) are off.
+- **Memory:** `Memory=6g` in `llama-server.container`. The expert weights in RAM (about 3 GB) and the runtime use it. The other units use the rest of the 16 GB.
+- **Backups:** the backups do not copy the volume `llama-models`. The deploy downloads the file again.
 
-- **Settings:** `hosts/home/ollama.env` (not in Git). Copy `ollama.env.example`.
-- **Port:** `OLLAMA_HOST` sets the port. The port in `HOME_OLLAMA_URL` (`hosts/home/home.env`) must be the same. The deploy checks this.
-- **Browser origins:** `OLLAMA_ORIGINS` (`moz-extension://*` for a Firefox extension). With no route, no browser can connect now.
-- **GPU:** the RTX 2060 (12 GB) through CDI, as for `home-server`.
-- **Memory:** one model at a time. Ollama unloads it after 10 minutes without use.
-- **Models:** the volume `ollama-models`. The backups do not copy it.
-- **More models:** `ssh core@home podman exec ollama ollama pull qwen3:14b`.
+#### The model
 
-**Move the models from the old box.** **Owner action** (or an agent with your approval). Do this before you wipe
-the old box.
+The model is the uncensored Inkling 2 Mini of AtomicChat (`AtomicChat/Inkling-2-Mini-Uncensored-GGUF` on Hugging Face).
+It is a mixture of experts: 26.4B parameters, 3.4B active, 24 layers, 128 experts. It accepts text and images.
 
-The old box runs Ollama in Docker, in the container `ollama-backend`. Only that box has the custom
-model `mail-sorter`. These steps copy the full volume, so you do not pull the other models
-(`qwen3:14b`, `qwen2.5-coder:14b`, `qwen3:4b`) again. The copy can be up to 30 GB on the media disk.
+| Setting (`llama.env`) | Value | Why |
+| --- | --- | --- |
+| `LLAMA_ARG_MODEL` | `/models/Inkling-2-Mini-Uncensored-AD-IQ4_XS.gguf` (15.1 GB) | the file of the 12 GB setting on the model card |
+| `LLAMA_MODEL_REVISION` | `08c8d66f208fc48bb0d801cd5374e38fc691cfd3` | a fixed commit of the repository, not a branch |
+| `LLAMA_MODEL_SIZE`, `LLAMA_MODEL_SHA256` | the size and the sha256 of the file | `llama-model` compares the file with them |
+| `LLAMA_ARG_CTX_SIZE` | `16384` | the context in tokens; half of the 32K on the model card, for VRAM margin |
+| `LLAMA_ARG_N_GPU_LAYERS` | `all` | all layers on the GPU |
+| `LLAMA_ARG_N_CPU_MOE` | `6` | the expert weights of 6 layers stay in RAM, as on the model card |
+| `LLAMA_ARG_FLASH_ATTN` | `on` | less VRAM for the context |
+| `LLAMA_ARG_CACHE_TYPE_K`, `LLAMA_ARG_CACHE_TYPE_V` | `q8_0` | the KV cache on the GPU at half the size of `f16` |
+| `LLAMA_ARG_N_PARALLEL` | `1` | one request at a time |
+| `LLAMA_ARG_FIT`, `LLAMA_ARG_CACHE_RAM` | `off`, `0` | as on the model card: no automatic change of the settings, no prompt cache in RAM |
+| `LLAMA_ARG_ALIAS` | `inkling-2-mini` | the model name in the API (`"model"`) |
 
-On the old box (`ssh -t admin@infra-host`):
+`--no-op-offload` (also from the model card) has no `LLAMA_ARG_*` variable. It is the `Exec=` line of `llama-server.container`.
+
+**Why IQ4_XS.** The file is 15.1 GB, and the GPU has 12 GB. The model card shows a 12 GB setting for this file.
+In that setting, the experts of 6 layers stay in RAM, and the KV cache is `q8_0` on the GPU.
+`Q4_K` (16.5 GB) is more accurate, but more of it must stay in RAM.
+`IQ3_XXS` (12.7 GB) is smaller, but it is less accurate.
+
+#### The download
+
+`llama-model` downloads `https://huggingface.co/<LLAMA_MODEL_REPO>/resolve/<LLAMA_MODEL_REVISION>/<file>` into `llama-models`.
+
+1. It writes the data to `<file>.part`. A download that stopped continues at the next start.
+2. It compares the size and the sha256 with `LLAMA_MODEL_SIZE` and `LLAMA_MODEL_SHA256`. If one is different, it deletes the file and stops with an error.
+3. It renames `<file>.part` to `<file>` and writes the sha256 to `<file>.sha256`.
+
+If `<file>` and `<file>.sha256` agree with the settings, `llama-model` does nothing. The deploy shows the size of the
+download every 30 seconds. The unit stops after 4 hours (`TimeoutStartSec`). The script is `hosts/home/llama/download.sh`.
+
+#### If the model does not fit
+
+The signs: `llama-server` does not start, and its log shows `out of memory`. Read the GPU memory on the host:
 
 ```bash
-sudo docker exec ollama-backend ollama list                  # mail-sorter is in the list
-sudo mkdir -p /srv/media/backups/ollama
-# A text copy of mail-sorter's settings (its Modelfile), for the record
-sudo docker exec ollama-backend ollama show mail-sorter --modelfile | sudo tee /srv/media/backups/ollama/mail-sorter.Modelfile >/dev/null
-# The volume's folder on the old box
-v="$(sudo docker inspect ollama-backend --format '{{range .Mounts}}{{if eq .Destination "/ollama"}}{{.Source}}{{end}}{{end}}')"; echo "$v"
-sudo docker stop ollama-backend                              # no writes during the copy
-sudo tar -C "$v" -cf /srv/media/backups/ollama/ollama-models.tar .
-sudo tar -tf /srv/media/backups/ollama/ollama-models.tar | grep 'manifests/.*/mail-sorter/'   # one line at least
+ssh core@home nvidia-smi                                    # Memory-Usage: the used and the total VRAM
+ssh core@home 'journalctl --user -u llama-server -n 50'     # the error of llama-server
 ```
 
-On the home server, after the first deploy (`ssh core@home`). The media disk is the same disk, now at `/var/srv/media`:
+Do these steps in sequence. After each step, run `./scripts/deploy-home.sh` and read `nvidia-smi` again.
+
+1. Decrease `LLAMA_ARG_CTX_SIZE` in `hosts/home/llama.env`, for example to `8192`.
+2. Increase `LLAMA_ARG_N_CPU_MOE` by 2. Each layer moves about 0.5 GB of expert weights from VRAM to RAM.
+3. Increase `Memory=` in `llama-server.container` by 1 GB for each 2 layers.
+4. If it still does not fit, use the IQ3_XXS file. Replace the three model lines with the lines below them in `llama.env.example`.
+
+The deploy downloads the new file (12.7 GB). Then remove the old file from the volume on the host:
 
 ```bash
-systemctl --user stop ollama
-podman volume import ollama-models /var/srv/media/backups/ollama/ollama-models.tar
-# Ollama runs as user 65532 in its container: give it the files
-podman unshare chown -R 65532:65532 "$(podman volume inspect ollama-models --format '{{.Mountpoint}}')"
-systemctl --user start ollama
-podman exec ollama ollama list                               # mail-sorter, qwen3:14b, qwen2.5-coder:14b, qwen3:4b
-podman exec ollama ollama run mail-sorter 'Say OK.'          # an answer, from the GPU
+ssh core@home
+v="$(podman volume inspect llama-models --format '{{.Mountpoint}}')"
+podman unshare rm -f "$v/Inkling-2-Mini-Uncensored-AD-IQ4_XS.gguf" "$v/Inkling-2-Mini-Uncensored-AD-IQ4_XS.gguf.sha256"
 ```
 
-Keep `ollama-models.tar` and `mail-sorter.Modelfile` on the media disk. They are the only copy of `mail-sorter`.
-If the tar file is lost, pull the other models again (`ollama pull qwen3:14b` and the others), but `mail-sorter` is gone.
+If VRAM is free, do the opposite: decrease `LLAMA_ARG_N_CPU_MOE` for faster answers, or increase the context.
+The model card keeps layers 18 to 23 in RAM, not layers 0 to 5. To compare, `llama.env.example` shows the `LLAMA_ARG_OVERRIDE_TENSOR` line.
+
+#### The GPU and Cinema
+
+`home-server` uses the same GPU for NVENC (the Cinema transcodes). The model stays in VRAM all the time.
+Each transcode also needs VRAM. Keep about 1 GB of VRAM free for two transcodes.
+To measure it, run `nvidia-smi` on the host while a film transcodes. If a transcode fails, do the steps in "If the model does not fit".
+
+#### Image input (mmproj)
+
+Image input is off. It needs the vision projector `mmproj-Inkling-2-Mini-Uncensored-F16.gguf` (639348448 bytes). To add it:
+
+1. Download the file at the same revision into `llama-models`, on the host:
+
+   ```bash
+   ssh core@home
+   img="$(sed -n 's/^Image=//p' ~/.config/containers/systemd/llama-model.container)"
+   podman run --rm --network llama-download --user 65532:65532 -v llama-models:/models "$img" -fL \
+     -o /models/mmproj-Inkling-2-Mini-Uncensored-F16.gguf \
+     https://huggingface.co/AtomicChat/Inkling-2-Mini-Uncensored-GGUF/resolve/08c8d66f208fc48bb0d801cd5374e38fc691cfd3/mmproj-Inkling-2-Mini-Uncensored-F16.gguf
+   podman unshare sha256sum "$(podman volume inspect llama-models --format '{{.Mountpoint}}')/mmproj-Inkling-2-Mini-Uncensored-F16.gguf"
+   ```
+
+2. Make sure that the sha256 is `5a72e0b6e2bef13c3f455f4edb85df0c752b92ff76ab46af879eae088163efe6`. If it is different, delete the file.
+3. Add `LLAMA_ARG_MMPROJ=/models/mmproj-Inkling-2-Mini-Uncensored-F16.gguf` to `hosts/home/llama.env`.
+4. Add `LLAMA_ARG_MMPROJ_OFFLOAD=false`. The projector then stays in RAM, as on the model card.
+5. Increase `Memory=` in `llama-server.container` by 1 GB.
+6. Run `./scripts/deploy-home.sh`.
+
+#### Ollama is removed
+
+`llama-server` replaces Ollama. The deploy stops Ollama and removes its units and `ollama.env` from the host.
+The old Ollama models (`mail-sorter` too) are not necessary. On a host that ran Ollama, remove its volume and networks one time:
+
+```bash
+ssh core@home 'podman volume rm ollama-models; podman network rm ollama ollama-out'
+```
+
+#### Check it
+
+```bash
+ssh core@home 'systemctl --user status llama-model llama-server'
+ssh core@home 'journalctl --user -u llama-model -n 20'               # the download and its checks
+ssh core@home 'podman logs llama-server 2>&1 | grep "CUDA devices"'   # found 1 CUDA devices
+ssh core@home nvidia-smi                                              # the VRAM of llama-server
+```
 
 ### Server monitor
 
@@ -1881,15 +1958,17 @@ Tailscale grants), is in [docs/stacks.md](docs/stacks.md#retired-apps-2026-10-20
 
 ### Removing Ollama's models
 
-**Before you wipe the old box, save `mail-sorter`:** [Ollama](#ollama), "Move the models from the old box". Do not
-remove the `ollama-models` volume before that. The home server on uCore runs Ollama again.
+This section is for the old Ubuntu box. On the home server on uCore, see
+[Local language model (llama.cpp)](#local-language-model-llamacpp), "Ollama is removed".
+The old models (`mail-sorter` too) are not necessary.
 
-Ollama (and its one-shot `ollama-pull`) no longer run: llama-server is the only AI engine. A
-release removes the two containers from the `ai` stack by
-itself (`docker compose up --remove-orphans`), but provisioning neither creates nor deletes the
-old `ollama-models` volume (about 21 GB on the SSD, the models it pulled) or the `ai` and `llm`
-networks, and the nightly backup never copied the volume. **On a clean reinstall none of this
-exists; skip it.** On a server that still has them, once a release without Ollama is current:
+Ollama and its one-time `ollama-pull` do not run now. llama-server is the only AI engine.
+A release removes the two containers from the `ai` stack (`docker compose up --remove-orphans`).
+The provision does not make or delete the old `ollama-models` volume (about 21 GB on the SSD) or the `ai` and `llm` networks.
+The nightly backup did not copy the volume.
+
+**On a clean reinstall, none of this exists. Skip this section.**
+On a server that still has them, when a release without Ollama is current, do these steps:
 
 ```bash
 ssh -t admin@infra-host
