@@ -1,0 +1,5 @@
+# The public Send page's way in: cloudflared and Traefik's `share` entry point (:8444, not published). Internal: no
+# route out and nothing published from it (RUNBOOK.md, "Sharing from the vault (Send)").
+[Network]
+NetworkName=share
+Internal=true

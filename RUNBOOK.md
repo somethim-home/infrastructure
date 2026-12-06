@@ -75,6 +75,8 @@ All units are rootless Quadlet units of `core` (`hosts/home/quadlet/`):
 | `traefik` | the one entry point (Traefik 3.7, digest-pinned), certificates in volume `traefik-acme` | HTTPS on port 443 of the tailnet address only |
 | `home-server` | Home (sign-in, Cinema, Library); GPU through CDI; the backend for Medley | `traefik` only, as `https://home.<domain>` (internal `edge` network) |
 | `vaultwarden` | the password vault (Vaultwarden 1.37.5, digest-pinned), volume `vaultwarden-data` | `traefik` only, as `https://vault.<domain>` (internal `edge` network) |
+| `send-filter` | HAProxy 3.2 (digest-pinned): lets only a Send's token request through to the vault, and puts the public name in a file Send's URL | `traefik` only (internal `edge` network) |
+| `cloudflared` | the Cloudflare Tunnel of the public Send page (2026.12.0, digest-pinned); only when its token exists | nothing; outgoing connections only (its own `share-out` network); it reaches only `traefik:8444` (internal `share` network) |
 | `llama-server` | the local language model (llama.cpp v1.1.1, digest-pinned), an OpenAI-compatible API; GPU through CDI; volume `llama-models` (read only) | `home-server` only (internal `llama` network); no Traefik route |
 | `llama-model` | one time, before `llama-server`: downloads the pinned model file into `llama-models` and checks its sha256 | nothing; outgoing connections only (its own `llama-download` network) |
 | `beszel` | the server monitor hub (Beszel 0.21.0, digest-pinned), volume `beszel-data` | `traefik` only, as `https://home.<domain>/monitor` (internal `edge` network) |
@@ -95,8 +97,8 @@ when the image comes from `somethim/hearth`.
 ### The entry point
 
 Traefik is the only way into the home server. It is the only unit with a published port. The apps
-publish no port. Traefik reaches them on the internal `edge` network. Of the apps, only `home-server`, the model download `llama-model` and `snowflake`
-have a route out, each on a network of its own. This is the same
+publish no port. Traefik reaches them on the internal `edge` network. Of the apps, only `home-server`, the model download `llama-model`, `snowflake`
+and `cloudflared` have a route out, each on a network of its own. This is the same
 design as the work projects: one router in front, internal networks behind it.
 
 **Why Traefik again.** On the Ubuntu host, Traefik and Let's Encrypt served Home (`home-tls`). The first
@@ -114,6 +116,7 @@ the work projects. Traefik gives that. Tailscale stays the connection: Traefik l
 - **Routes.** Traefik reads the two settings from its environment. `hosts/home/traefik/dynamic.yml` makes one route for each name.
 - **Configuration.** Traefik uses its file provider. There is no podman socket, no dashboard, no API and no access log.
 - **Port.** Traefik listens on `<tailnet address>:443`, never on `0.0.0.0`. There is no port 80.
+- **Public Send page.** A second entry point, `share` (`:8444`), is not published. Only `cloudflared` reaches it. See [Sharing from the vault (Send)](#sharing-from-the-vault-send).
 - **Address.** The deploy reads the address with `tailscale ip -4`. It writes the address into `traefik.container.d/publish.conf`.
 - **Certificates.** Let's Encrypt gives one certificate for each name through the DNS-01 challenge.
 - **Challenge.** Traefik writes the challenge record through Cloudflare's API. Nothing on the internet has to reach the host.
@@ -125,8 +128,10 @@ The networks:
 
 | Network | Internal | Who is on it | Why |
 | --- | --- | --- | --- |
-| `edge` | yes | `traefik`, `home-server`, `vaultwarden` | Traefik reaches the apps |
+| `edge` | yes | `traefik`, `home-server`, `vaultwarden`, `send-filter`, `beszel` | Traefik reaches the apps |
 | `edge-out` | no | `traefik` | Let's Encrypt and Cloudflare's API |
+| `share` | yes | `traefik`, `cloudflared` | the tunnel reaches the `share` entry point (`:8444`) |
+| `share-out` | no | `cloudflared` | the tunnel to Cloudflare |
 | `home` | no | `home-server` | mail (Resend), TMDB, Gutenberg |
 | `backend` | yes | `home-server`, `postgres`, `valkey`, `postgres-backup` | the database and the cache |
 | `llama` | yes | `home-server`, `llama-server` | Home connects to the language model (`HOME_LLM_URL`) |
@@ -135,8 +140,8 @@ The networks:
 | `beszel-socket` | yes | `beszel-agent`, `beszel-socket-proxy` | container data, read only |
 | `snowflake` | no | `snowflake` | the Tor broker, the users and the Tor bridge |
 
-Each network with a route out has one unit on it. No other unit can connect to the model download or to the Snowflake proxy
-through it.
+Each network with a route out has one unit on it. No other unit can connect to the model download, to the Snowflake proxy
+or to the tunnel through it.
 
 The vault has no route out. It needs none: it sends no mail, and the HIBP check is off. With no route
 out, it gets no website icons (`DISABLE_ICON_DOWNLOAD=true`). So no other company learns the sites in
@@ -233,6 +238,7 @@ cp hosts/home/llama.env.example hosts/home/llama.env               # the languag
                                                        # beszel-password (the monitor login), beszel-agent-token
 printf %s 'the Resend API key' > hosts/home/secrets/smtp-password     # yours to supply (optional: secrets/tmdb-read-token)
 # hosts/home/secrets/cloudflare-dns-token: yours to supply ("The entry point")
+# hosts/home/secrets/cloudflare-tunnel-token: optional, for the public Send page ("Sharing from the vault (Send)")
 ./scripts/deploy-home.sh --check                       # local validation, touches nothing
 ./scripts/deploy-home.sh                               # the deploy
 ```
@@ -253,11 +259,15 @@ It does these steps:
 6. It runs `systemctl --user daemon-reload`.
 7. It restarts the services only when something changed. Otherwise it runs `start`, which does nothing.
    It restarts `llama-server` only when its own files changed. It waits for the model download and shows the progress.
+   It starts `cloudflared` only when `hosts/home/secrets/cloudflare-tunnel-token` exists. If the file is missing,
+   it removes the unit and shows a message. The deploy does not stop.
 8. It enables the backup timers, `podman-auto-update.timer` and `podman.socket` (for the monitor's proxy).
-9. It makes or corrects the two DNS records.
+9. It makes or corrects the two DNS records. With the tunnel token, it also makes the record of the public Send page.
 10. It runs the health check of each container. It asks `llama-server` for one token on the `llama` network.
     It shows a warning if `llama-server` found no CUDA device.
 11. It opens `/healthz`, `/alive` and `/monitor/api/health` through Traefik with the real names and a trusted certificate.
+12. On the `share` entry point, it makes sure that `/api/config` answers and that sign-in, `/api/sync`, `/admin` and
+    `/api/accounts/profile` get 404. With the tunnel, it also tries `/api/config` and `/api/sync` on the public name.
 
 `podman-auto-update.timer` pulls a newer `home-server:latest` each day. It rolls back an image that is
 not healthy. The first certificate can take some minutes. The deploy waits up to 5 minutes for each name.
@@ -361,6 +371,98 @@ laptop sends that address to `home-local-traefik` on `127.0.0.1:8222`, and Traef
 
 Passkeys that you keep in the vault stay valid, because the websites own them, not the vault address.
 The passkey that unlocks the vault itself (if you add one) is bound to the address. Add it again after the move.
+
+### Sharing from the vault (Send)
+
+A Bitwarden **Send** is a link to a text or a file, for a person who has no account. The vault is on the tailnet
+only, so a person outside the tailnet cannot open a link on `vault.arbikullakshi.com`. A second name,
+`https://share.arbikullakshi.com`, shows the Send page on the internet. It shows nothing else. The vault, the
+sign-in and the API stay on the tailnet.
+
+**Why `share` and not `send`.** The name `send.arbikullakshi.com` has the MX and SPF records of the mail provider
+(Resend). A CNAME record cannot be on a name that has other records. So the public name is `share`. `SEND_ORIGIN` in
+`hosts/home/vaultwarden.env` sets it.
+
+**How a request goes:**
+
+1. The visitor opens `https://share.arbikullakshi.com/#/send/<id>/<key>`. Cloudflare holds the certificate.
+2. Cloudflare sends the request through the tunnel to `cloudflared` on the home server. The tunnel is outgoing
+   only. The host has no open port for it.
+3. `cloudflared` sends it to `http://traefik:8444`, the `share` entry point. This entry point is not published.
+4. On `share`, Traefik has only the `share-*` routers of `hosts/home/traefik/dynamic.yml`. Each router is one path
+   that the Send page needs. Traefik gives 404 for all other paths.
+5. Every request gets a rate limit for each visitor (`Cf-Connecting-Ip`) and the `sec` headers.
+
+**The allow-list** (all other paths get 404: sign-in, `/api/accounts`, ciphers, sync, admin, notifications and
+attachments):
+
+| Router | Method and path | Why |
+| --- | --- | --- |
+| `share-page` | GET `/`, `/index.html` | the web vault's page |
+| `share-assets` | GET `/app/…`, `/locales/…`, `/images/…`, `/fonts/…` | the code, translations, images and fonts |
+| `share-files` | GET `/<name>.js`, `.css`, `.wasm`, `.json`, `.ico` | the bundles, the SDK, the manifest, the icon |
+| `share-style` | GET `/css/vaultwarden.css` | Vaultwarden's style sheet |
+| `share-config` | GET `/api/config` | the server's settings for the app |
+| `share-alive` | GET `/alive` | the liveness answer |
+| `share-token` | POST `/identity/connect/token`, through `send-filter` | the visitor's Send token |
+| `share-access` | POST `/api/sends/access` | the Send |
+| `share-access-file` | POST `/api/sends/access/file/<file>`, through `send-filter` | the download URL of a file Send |
+| `share-download` | GET `/api/sends/<send>/<file>` | the file, with the signed `?t=` of that URL |
+
+**Why `send-filter`.** Vaultwarden 1.37 gives a visitor a Send token on `/identity/connect/token`
+(`grant_type=send_access`). The sign-in uses the same path. Traefik cannot read the form. So `send-filter` (HAProxy,
+`hosts/home/send-filter/haproxy.cfg`) reads it. It lets the request through only when:
+
+- the form type is `application/x-www-form-urlencoded`, with one `Content-Length` and 2048 bytes or less;
+- the form has only letters, digits, `. _ - ~ = &` and the escapes `%2B`, `%2F`, `%3D`;
+- `grant_type=send_access` is in it, and no second `grant_type` (in any case).
+
+All other token requests get 404. Vaultwarden also writes its own URL (its `DOMAIN`) into the answer for a file
+Send. `send-filter` puts `SEND_ORIGIN` in its place, so the visitor can download the file.
+
+**Tests.** `ci/home-host.sh` tests the allow-list and the form rules: the Send paths pass; sign-in, sync, admin and
+the other paths do not. The deploy tests the `share` entry point on the server (step 12).
+
+**Risk that stays.** The Cloudflare account decides where the tunnel sends a request. Keep the account safe
+(two-step login). Keep the tunnel's public hostname on `http://traefik:8444`.
+
+**Owner action, one time:**
+
+1. In the Cloudflare dashboard, open **Zero Trust → Networks → Tunnels → Create a tunnel → Cloudflared**.
+   Give it the name `home-share`.
+   The old tunnel `home-server` is deleted. Its token in the vault ("Cloudflare tunnel token (home-server)") does not
+   work. Replace it with the new token.
+2. Copy the token from the install command (the long text after `--token`). Keep it in the vault.
+3. Write it to the secrets file:
+
+   ```bash
+   read -rsp 'token: ' tok; echo; umask 077; printf %s "$tok" > hosts/home/secrets/cloudflare-tunnel-token; unset tok
+   ```
+
+4. In the tunnel, open **Public Hostname → Add a public hostname**. Subdomain `share`, domain
+   `arbikullakshi.com`, type **HTTP**, URL `traefik:8444`. Save. Cloudflare then makes the DNS record.
+5. Run `./scripts/deploy-home.sh`. The deploy starts `cloudflared`. It makes or corrects the record
+   `share` (a proxied CNAME to `<tunnel id>.cfargotunnel.com`) with the DNS token. Then it tests the public name.
+
+**Owner action, in each Bitwarden app** (desktop, browser extension, phone):
+
+1. Log out. On the login page, select **Self-hosted** (or the gear, **Settings → Self-hosted environment**).
+2. Keep **Server URL** `https://vault.arbikullakshi.com`.
+3. Open **Custom environment**. Set **Web vault server URL** to `https://share.arbikullakshi.com`.
+4. Save and log in.
+
+The app then makes Send links on `https://share.arbikullakshi.com/#/send/…`. Links that you made before still use
+the vault's name. Copy them again from the Send list.
+
+**Check it** (from a device that is not on the tailnet, or with Tailscale off):
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' https://share.arbikullakshi.com/api/config        # 200
+curl -s -o /dev/null -w '%{http_code}\n' https://share.arbikullakshi.com/api/sync          # 404
+curl -s -o /dev/null -w '%{http_code}\n' https://share.arbikullakshi.com/admin             # 404
+curl -s -o /dev/null -w '%{http_code}\n' -d 'grant_type=password' https://share.arbikullakshi.com/identity/connect/token   # 404
+ssh core@home 'journalctl --user -u cloudflared -n 20'                                     # "Registered tunnel connection"
+```
 
 **Remove 1Password** only when you are sure the vault works: its autostart file, its key binding in cachyos-dotfiles,
 its packages and its extension. The backup passphrase in the cachyos-dotfiles docs moves to the vault.
@@ -769,6 +871,9 @@ which Cloudflare reaches directly ([section 15](#15-hetzner-host)), and hypernov
 The tunnel `home-server` that carried `arbikullakshi.com`, `www` and `hypernova` to the home
 server is deleted in section 15's clean-up, with its `CF_TUNNEL_TOKEN` secret. Nothing to do
 here on a new home server.
+
+A new tunnel, `home-share`, carries only the public Send page of the vault (`share.arbikullakshi.com`). See
+[Sharing from the vault (Send)](#sharing-from-the-vault-send).
 
 ## 7. The production Environment
 

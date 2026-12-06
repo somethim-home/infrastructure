@@ -23,6 +23,17 @@ entryPoints:
         readTimeout: 0s
         writeTimeout: 0s
         idleTimeout: 600s
+  # The public Send page: plain HTTP from cloudflared on the internal `share` network only, never published to the
+  # host (Cloudflare holds the certificate). Only the share-* routers of dynamic.yml are on it: any other path is a 404.
+  # Every request: the rate limit per visitor and the sec headers. RUNBOOK.md, "Sharing from the vault (Send)".
+  share:
+    address: ":8444"
+    http:
+      # A visitor's header that only looks like another one (X_Real_IP for X-Real-IP) is dropped.
+      aliasHeadersStrategy: delete
+      middlewares:
+        - share-limit@file
+        - sec@file
   # The health check only, inside the container.
   ping:
     address: "127.0.0.1:8082"

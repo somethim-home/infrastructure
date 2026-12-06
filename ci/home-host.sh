@@ -23,13 +23,14 @@ t="$root/hosts/home/traefik"
 ! grep -q '^PublishPort=' "$q"/* || fail "a unit publishes a port (only Traefik's publish.conf may)"
 [ "$(grep -h '^PublishPort=' "$t/publish.conf")" = "PublishPort=TAILNET_IP:443:8443" ] || fail "Traefik does not publish exactly TAILNET_IP:443:8443"
 grep -q '^    address: ":8443"$' "$t/traefik.yml" || fail "Traefik's websecure entry point is not :8443"
-[ "$(grep -c '^    address:' "$t/traefik.yml")" = 2 ] || fail "Traefik has an entry point besides websecure and ping"
+grep -q '^    address: ":8444"$' "$t/traefik.yml" || fail "Traefik's share entry point (the public Send page) is not :8444"
+[ "$(grep -c '^    address:' "$t/traefik.yml")" = 3 ] || fail "Traefik has an entry point besides websecure, share and ping"
 grep -q '^    address: "127.0.0.1:8082"$' "$t/traefik.yml" || fail "Traefik's ping is not on the container's loopback"
 # Networks: the apps only on internal ones (plus home-server's route out); Traefik on edge and its own route out.
 grep -q '^Internal=true$' "$q/edge.network" || fail "the edge network is not internal"
 [ "$(grep -h '^Network=' "$q/home-server.container" | sort | tr '\n' ' ')" = "Network=backend.network Network=edge.network Network=home.network Network=llama.network " ] || fail "home-server's networks are not edge, home, backend and llama"
 [ "$(grep -h '^Network=' "$q/vaultwarden.container")" = "Network=edge.network" ] || fail "vaultwarden is on a network besides edge"
-[ "$(grep -h '^Network=' "$q/traefik.container" | sort | tr '\n' ' ')" = "Network=edge-out.network Network=edge.network " ] || fail "traefik's networks are not edge and edge-out"
+[ "$(grep -h '^Network=' "$q/traefik.container" | sort | tr '\n' ' ')" = "Network=edge-out.network Network=edge.network Network=share.network " ] || fail "traefik's networks are not edge, edge-out and share"
 # on() <network>: the units on it, sorted, space separated.
 on() { grep -l "^Network=$1.network$" "$q"/*.container | xargs -n1 basename | sort | tr '\n' ' '; }
 # llama-server has no authentication: only on the internal llama network, with home-server alone; no route out, no
@@ -56,6 +57,21 @@ grep -q "^LLAMA_ARG_MODEL=$models_dir/" "$root/hosts/home/llama.env.example" || 
 grep -qx 'Requires=llama-model.service' "$q/llama-server.container" || fail "llama-server does not require the model download"
 grep -q '^After=.*llama-model.service' "$q/llama-server.container" || fail "llama-server does not start after the model download"
 grep -q '^HOME_LLM_URL=http://llama-server:' "$root/hosts/home/home.env.example" || fail "home.env.example does not point home-server at llama-server"
+# The public Send page: cloudflared only with Traefik (internal share) and on its own route out, never on edge;
+# send-filter only on edge, with no route out.
+grep -q '^Internal=true$' "$q/share.network" || fail "the share network is not internal"
+! grep -q '^Internal=' "$q/share-out.network" || fail "the share-out network has no route out"
+[ "$(grep -h '^Network=' "$q/cloudflared.container" | sort | tr '\n' ' ')" = "Network=share-out.network Network=share.network " ] || fail "cloudflared's networks are not share and share-out"
+[ "$(on share)" = "cloudflared.container traefik.container " ] || fail "a unit besides cloudflared and traefik is on the share network"
+[ "$(on share-out)" = "cloudflared.container " ] || fail "a unit besides cloudflared is on share-out"
+[ "$(grep -h '^Network=' "$q/send-filter.container")" = "Network=edge.network" ] || fail "send-filter is on a network besides edge"
+grep -q '^Secret=cloudflare-tunnel-token,type=mount,' "$q/cloudflared.container" || fail "cloudflared does not read its token from a mounted secret"
+grep -q -- '--no-autoupdate .*--token-file /run/secrets/tunnel_token' "$q/cloudflared.container" || fail "cloudflared updates itself or takes its token another way"
+for u in cloudflared send-filter; do
+  for k in ReadOnly=true DropCapability=ALL NoNewPrivileges=true 'Memory=[0-9]' 'User=[0-9]'; do
+    grep -q "^$k" "$q/$u.container" || fail "$u lacks $k"
+  done
+done
 # Snowflake: alone on its own network (with a route out), no network in common with any other unit; locked down.
 [ "$(grep -h '^Network=' "$q/snowflake.container")" = "Network=snowflake.network" ] || fail "snowflake is on a network besides its own"
 [ "$(on snowflake)" = "snowflake.container " ] || fail "a unit besides snowflake is on the snowflake network"
@@ -105,6 +121,68 @@ grep -q '^AddDevice=nvidia.com/gpu=all$' "$q/home-server.container" || fail "hom
 grep -q '^Volume=/var/srv/media/shows:/media/series:ro$' "$q/home-server.container" || fail "the series folder is not read only"
 ok "ports, networks, pins and secrets as intended"
 
+# The public Send page's allow-list: the share-* routers (dynamic.yml) on the share entry point, as Traefik matches
+# them (Path is exact, PathRegexp is a Go regexp; these patterns mean the same in Python), and send-filter's form
+# rules (haproxy.cfg, PCRE2; the same here). Needs python3 and PyYAML.
+python3 - "$t/dynamic.yml" "$root/hosts/home/send-filter/haproxy.cfg" <<'EOF' || fail "the public Send page's allow-list is wrong"
+import re, sys, yaml
+text = re.sub(r"\{\{.*?\}\}", "share.example.org", open(sys.argv[1]).read())  # Traefik's templates: the name
+routers = yaml.safe_load(text)["http"]["routers"]
+share = {n: r for n, r in routers.items() if r.get("entryPoints") == ["share"]}
+assert set(share) == {n for n in routers if n.startswith("share-")}, "a share-* router is not on the share entry point alone"
+assert all(r.get("entryPoints") for r in routers.values()), "a router has no entry point (Traefik puts it on all)"
+def allowed(method, path):
+    for r in share.values():
+        rule = r["rule"]
+        assert rule.startswith("Host(`share.example.org`) && "), rule
+        if f"Method(`{method}`)" not in rule:
+            continue
+        exact = re.findall(r"&& Path\(`([^`]*)`\)", rule)
+        regex = re.findall(r"PathRegexp\(`([^`]*)`\)", rule)
+        if path in exact or any(re.search(x, path) for x in regex):
+            return r["service"]
+    return None
+send_paths = [("GET", "/"), ("GET", "/index.html"), ("GET", "/app/main.1176a28a68b7b4809391.js"),
+    ("GET", "/locales/en/messages.json"), ("GET", "/images/icon-white.svg"), ("GET", "/fonts/bwi-font.woff2"),
+    ("GET", "/styles.7b4e836b041b0b1d10ae.css"), ("GET", "/466839efc4da38d60ce3.module.wasm"),
+    ("GET", "/css/vaultwarden.css"), ("GET", "/alive"), ("GET", "/api/config"),
+    ("POST", "/identity/connect/token"), ("POST", "/api/sends/access"), ("POST", "/api/sends/access/file/abc123"),
+    ("GET", "/api/sends/Ab-1_x/abc123")]
+refused = [("POST", "/identity/accounts/prelogin"), ("GET", "/identity/connect/token"),
+    ("GET", "/identity/connect/authorize"), ("POST", "/api/accounts/prelogin"), ("GET", "/api/accounts/profile"),
+    ("GET", "/api/sync"), ("GET", "/api/ciphers"), ("POST", "/api/ciphers"), ("GET", "/api/sends"), ("POST", "/api/sends"),
+    ("GET", "/api/sends/abc"), ("DELETE", "/api/sends/abc"), ("PUT", "/api/sends/abc"), ("GET", "/admin"),
+    ("GET", "/admin/diagnostics"), ("POST", "/admin"), ("GET", "/notifications/hub"),
+    ("GET", "/notifications/anonymous-hub"), ("GET", "/attachments/a/b"), ("GET", "/api/two-factor"),
+    ("GET", "/api/config/x"), ("GET", "/app/../api/sync"), ("GET", "/images/.hidden"), ("GET", "/.well-known/x.json"),
+    ("GET", "/vw_static/admin.js"), ("GET", "/sso-connector.html"), ("GET", "/connectors/webauthn.html"),
+    ("GET", "/api/devices/knowndevice"), ("POST", "/api/sends/abc/access/file/x"), ("POST", "/api/sends/access/file/a/b"),
+    ("GET", "/alive/x"), ("POST", "/alive")]
+for m, p in send_paths:
+    assert allowed(m, p), f"the Send page needs {m} {p}, the allow-list refuses it"
+for m, p in refused:
+    assert not allowed(m, p), f"the allow-list lets {m} {p} through"
+assert allowed("POST", "/identity/connect/token") == "send-filter", "the token request bypasses send-filter"
+assert allowed("POST", "/api/sends/access/file/abc") == "send-filter", "the file request bypasses send-filter"
+cfg = open(sys.argv[2]).read()
+def acl(name):
+    return re.search(rf"^  acl {name} req\.body -m reg (-i )?(\S+)$", cfg, re.M)
+plain, grant, two = acl("plain_form"), acl("send_grant"), acl("two_grants")
+assert plain and grant and two and grant.group(1) and two.group(1), "send-filter's form rules are missing or not case-blind"
+def passes(body):
+    return bool(re.search(plain.group(2), body) and re.search(grant.group(2), body, re.I)
+                and not re.search(two.group(2), body, re.I))
+assert passes("scope=api.send.access&client_id=send&grant_type=send_access&send_id=Ab-1_x")
+assert passes("grant_type=send_access&send_id=Ab-1_x&password_hash_b64=aGk%2Bx%2Fy%3D")
+for body in ["grant_type=password&username=a&password=b&client_id=web&scope=api",
+             "grant_type=refresh_token&refresh_token=x", "grant_type=client_credentials&client_id=user.x",
+             "grant_type=send_access&GRANT_TYPE=password", "grant_type=send_access&grant%5Ftype=password",
+             "grant_type=send_access&grant_type.x=password", "Grant_Type=send_access_x", "grant_type=send_access;x",
+             "grant_type=send_access&a=b+c", "x=1&grant_type=send_accessx", ""]:
+    assert not passes(body), f"send-filter lets {body!r} through"
+EOF
+ok "the public Send page's allow-list passes the Send paths and refuses sign-in, sync, admin and the rest"
+
 gen=/usr/lib/systemd/system-generators/podman-system-generator
 if [ -x "$gen" ]; then
   mkdir "$work/units" && cp "$q"/* "$work/units/"
@@ -112,12 +190,12 @@ if [ -x "$gen" ]; then
   mkdir "$work/units/traefik.container.d" && sed 's/TAILNET_IP/100.64.0.1/' "$t/publish.conf" >"$work/units/traefik.container.d/publish.conf"
   QUADLET_UNIT_DIRS="$work/units" "$gen" --user --dryrun >"$work/q.log" 2>&1 || { cat "$work/q.log"; fail "Quadlet rejects the units"; }
   ! grep -q '^quadlet-generator.*\(Warning\|Error\)' "$work/q.log" || { cat "$work/q.log"; fail "Quadlet warns about the units"; }
-  for s in home-server postgres valkey postgres-backup vaultwarden traefik llama-server llama-model snowflake beszel beszel-pair beszel-agent beszel-socket-proxy; do grep -q -- "---$s.service---" "$work/q.log" || fail "no $s.service generated"; done
+  for s in home-server postgres valkey postgres-backup vaultwarden traefik send-filter cloudflared llama-server llama-model snowflake beszel beszel-pair beszel-agent beszel-socket-proxy; do grep -q -- "---$s.service---" "$work/q.log" || fail "no $s.service generated"; done
   grep -q 'HOME_TMDB_READ_TOKEN_FILE' "$work/q.log" || fail "the TMDB drop-in did not merge"
   grep -q -- '--publish 100.64.0.1:443:8443' "$work/q.log" || fail "Traefik's publish drop-in did not merge"
   grep -qF -- '--env "POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256\x20--data-checksums"' "$work/q.log" || fail "Postgres initdb loses --data-checksums (quote the Environment= value)"
   [ "$(grep -c -- '--publish' "$work/q.log")" = 1 ] || fail "a service besides traefik publishes a port"
-  ok "Quadlet generates the thirteen services; only traefik publishes"
+  ok "Quadlet generates the fifteen services; only traefik publishes"
 else
   echo "skip Quadlet dry run: $gen is not installed"
 fi
@@ -142,11 +220,22 @@ for f in secret-key data-key postgres-password valkey-password beszel-password b
 ok "deploy-home.sh --check, --init-secrets, and no secret in the output"
 # One name for both apps, or a tailnet name, is refused.
 cp "$work/r/hosts/home/vaultwarden.env" "$work/vw.env"
-sed -n 's/^HOME_PUBLIC_ORIGIN=/DOMAIN=/p' "$work/r/hosts/home/home.env" >"$work/r/hosts/home/vaultwarden.env"
+send_line="$(grep '^SEND_ORIGIN=' "$work/vw.env")"
+{ sed -n 's/^HOME_PUBLIC_ORIGIN=/DOMAIN=/p' "$work/r/hosts/home/home.env"; echo "$send_line"; } >"$work/r/hosts/home/vaultwarden.env"
 if bash "$work/r/scripts/deploy-home.sh" --check >/dev/null 2>&1; then fail "--check passed with one name for Home and the vault"; fi
-printf 'DOMAIN=https://home.mytailnet.ts.net\n' >"$work/r/hosts/home/vaultwarden.env"
+printf 'DOMAIN=https://home.mytailnet.ts.net\n%s\n' "$send_line" >"$work/r/hosts/home/vaultwarden.env"
 if bash "$work/r/scripts/deploy-home.sh" --check >/dev/null 2>&1; then fail "--check passed with a tailnet name"; fi
+grep -v '^SEND_ORIGIN=' "$work/vw.env" >"$work/r/hosts/home/vaultwarden.env"
+if bash "$work/r/scripts/deploy-home.sh" --check >/dev/null 2>&1; then fail "--check passed without SEND_ORIGIN"; fi
+{ cat "$work/vw.env"; sed -n 's/^DOMAIN=/SEND_ORIGIN=/p' "$work/vw.env"; } >"$work/r/hosts/home/vaultwarden.env"
+if bash "$work/r/scripts/deploy-home.sh" --check >/dev/null 2>&1; then fail "--check passed with the vault's name as SEND_ORIGIN"; fi
 cp "$work/vw.env" "$work/r/hosts/home/vaultwarden.env"
+# The tunnel's token is optional; one that is no Cloudflare Tunnel token is refused.
+printf 'not-a-token' >"$work/r/hosts/home/secrets/cloudflare-tunnel-token"
+if bash "$work/r/scripts/deploy-home.sh" --check >/dev/null 2>&1; then fail "--check passed with a bad tunnel token"; fi
+printf '{"a":"x","t":"0123abcd-0123-4567-89ab-0123456789ab","s":"x"}' | base64 -w0 >"$work/r/hosts/home/secrets/cloudflare-tunnel-token"
+bash "$work/r/scripts/deploy-home.sh" --check >/dev/null 2>&1 || fail "--check refuses a well-formed tunnel token"
+rm "$work/r/hosts/home/secrets/cloudflare-tunnel-token"
 # llama-server's port in two places must agree; the model's pin is complete; the monitor's path is one path part.
 cp "$work/r/hosts/home/home.env" "$work/home.env"
 cp "$work/r/hosts/home/llama.env" "$work/llama.env"
@@ -163,4 +252,4 @@ sed -i 's|^HOME_MONITOR_PATH=.*|HOME_MONITOR_PATH=monitor|' "$work/r/hosts/home/
 if bash "$work/r/scripts/deploy-home.sh" --check >/dev/null 2>&1; then fail "--check passed with a monitor path that is not /<part>"; fi
 cp "$work/home.env" "$work/r/hosts/home/home.env"
 bash "$work/r/scripts/deploy-home.sh" --check >/dev/null 2>&1 || fail "--check fails after the settings are put back"
-ok "deploy-home.sh --check refuses one name for two apps, tailnet names, llama-server's ports apart, a model without its sha256 or pin and a bad monitor path"
+ok "deploy-home.sh --check refuses one name for two apps, tailnet names, a missing or reused SEND_ORIGIN, a bad tunnel token, llama-server's ports apart, a model without its sha256 or pin and a bad monitor path"

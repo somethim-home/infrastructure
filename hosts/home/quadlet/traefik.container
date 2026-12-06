@@ -15,6 +15,8 @@ Image=docker.io/library/traefik:v3.7.13@sha256:24841fe2de7304c149343d877d2923b4c
 # edge: the apps, internal. edge-out: a route out for Let's Encrypt and Cloudflare only.
 Network=edge.network
 Network=edge-out.network
+# share: cloudflared only, to the share entry point (:8444) of the public Send page.
+Network=share.network
 User=65532:65532
 ReadOnly=true
 DropCapability=ALL

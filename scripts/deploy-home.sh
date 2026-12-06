@@ -2,8 +2,8 @@
 # Deploys the Home server stack to the home host (uCore, user core) over SSH, idempotently:
 # Quadlet units, Traefik's files and settings from hosts/home/, podman secrets from hosts/home/secrets/,
 # then daemon-reload, start (restart only what changed), the DNS records of the app names (Cloudflare's
-# API, A records to the host's tailnet address) and a health check through Traefik, the one entry
-# point. Needs no Ansible and no Python on the host. Never prints or logs a secret; secrets travel on
+# API, A records to the host's tailnet address; the public Send page's name a CNAME to its Cloudflare Tunnel) and a
+# health check through Traefik, the one entry point. Needs no Ansible and no Python on the host. Never prints or logs a secret; secrets travel on
 # ssh's stdin (to the host) or a file descriptor (to Cloudflare).
 #
 #   scripts/deploy-home.sh              deploy
@@ -81,12 +81,16 @@ setting() { sed -n "s/^$2=//p" "$host_dir/$1" | tail -n 1; }
 host_of() { local u="${1#https://}"; u="${u%%/*}"; printf '%s' "${u%%:*}"; } # https://name[:port][/path] -> name
 home_origin="$(setting home.env HOME_PUBLIC_ORIGIN)"
 vault_origin="$(setting vaultwarden.env DOMAIN)"
+send_origin="$(setting vaultwarden.env SEND_ORIGIN)" # the public Send page (RUNBOOK.md, "Sharing from the vault (Send)")
 case "$home_origin" in https://?*) ;; *) die "HOME_PUBLIC_ORIGIN in hosts/home/home.env must be https://<name>" ;; esac
 case "$vault_origin" in https://?*) ;; *) die "DOMAIN in hosts/home/vaultwarden.env must be https://<name>" ;; esac
+[[ "$send_origin" =~ ^https://[a-z0-9.-]+$ ]] || die "SEND_ORIGIN in hosts/home/vaultwarden.env must be https://<name> (vaultwarden.env.example)"
 home_host="$(host_of "$home_origin")"
 vault_host="$(host_of "$vault_origin")"
+send_host="$(host_of "$send_origin")"
 [ "$home_host" != "$vault_host" ] || die "Home and the vault need two different names (HOME_PUBLIC_ORIGIN, DOMAIN)"
-case "$home_host$vault_host" in *.ts.net*) die "the app names are tailnet names; they are names under your domain now (RUNBOOK.md, \"The entry point\")" ;; esac
+[ "$send_host" != "$vault_host" ] && [ "$send_host" != "$home_host" ] || die "the public Send page needs a name of its own (SEND_ORIGIN)"
+case "$home_host$vault_host$send_host" in *.ts.net*) die "the app names are tailnet names; they are names under your domain now (RUNBOOK.md, \"The entry point\")" ;; esac
 # The language model: home-server finds llama-server at HOME_LLM_URL; llama-server listens on LLAMA_ARG_PORT. One
 # port, set in both. The container name, the network, the volume's path and the curl image come from the units.
 unit_value() { sed -n "s/^$2=//p" "$host_dir/quadlet/$1" | head -n 1; } # unit_value <unit file> <key>
@@ -131,6 +135,15 @@ for f in "$secrets_dir"/*; do
   [ -e "$f" ] || continue
   [ "$(stat -c %a "$f")" = 600 ] || chmod 600 "$f"
 done
+# The public Send page's tunnel is optional: without its token the deploy leaves cloudflared out. The token is base64
+# of {"a": account, "t": tunnel id, "s": secret}; the tunnel id names the DNS record's target.
+tunnel_token="$secrets_dir/cloudflare-tunnel-token"
+tunnel_id=""
+if [ -s "$tunnel_token" ]; then
+  tunnel_id="$(tr -d '\n' <"$tunnel_token" | base64 -d 2>/dev/null | jq -r '.t // empty' 2>/dev/null || true)"
+  [[ "$tunnel_id" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] ||
+    die "hosts/home/secrets/cloudflare-tunnel-token is not a Cloudflare Tunnel token (RUNBOOK.md, \"Sharing from the vault (Send)\")"
+fi
 log "hosts/home/ is complete"
 if [ "$check" = 1 ]; then
   gen=/usr/lib/systemd/system-generators/podman-system-generator
@@ -156,6 +169,7 @@ secret_value() {
     home-smtp-password) if [ "$mailer" = "$mailer_log" ]; then printf '%s' "$smtp_unused"; else cat "$secrets_dir/smtp-password"; fi ;;
     home-tmdb-read-token) cat "$secrets_dir/tmdb-read-token" ;;
     cloudflare-dns-token) cat "$secrets_dir/cloudflare-dns-token" ;;
+    cloudflare-tunnel-token) tr -d '\n' <"$tunnel_token" ;;
     beszel-password) cat "$secrets_dir/beszel-password" ;;
     beszel-agent-token) cat "$secrets_dir/beszel-agent-token" ;;
     postgres-password) cat "$secrets_dir/postgres-password" ;;
@@ -166,6 +180,7 @@ secret_value() {
 }
 secret_names=(home-secret-key home-data-key home-smtp-password postgres-password valkey-password home-database-url home-valkey-url cloudflare-dns-token beszel-password beszel-agent-token)
 [ -s "$secrets_dir/tmdb-read-token" ] && secret_names+=(home-tmdb-read-token)
+[ -n "$tunnel_id" ] && secret_names+=(cloudflare-tunnel-token)
 
 digest() { # a salted digest of one secret's value, stored on the host to see what changed
   { printf '%s:' "$1"; secret_value "$1"; } | sha256sum | cut -d' ' -f1
@@ -189,7 +204,7 @@ tailnet_ip="$(remote 'tailscale ip -4' | head -n 1)"
 if remote 'tailscale serve status 2>/dev/null' | grep -q 'proxy'; then
   die "tailscale serve is still on: run sudo tailscale serve reset on the host (Traefik is the entry point now)"
 fi
-remote 'mkdir -p ~/.config/containers/systemd/home-server.container.d ~/.config/containers/systemd/traefik.container.d ~/.config/home/traefik ~/.config/home/beszel ~/.config/home/llama ~/.config/home ~/.config/systemd/user && chmod 700 ~/.config/home'
+remote 'mkdir -p ~/.config/containers/systemd/home-server.container.d ~/.config/containers/systemd/traefik.container.d ~/.config/home/traefik ~/.config/home/send-filter ~/.config/home/beszel ~/.config/home/llama ~/.config/home ~/.config/systemd/user && chmod 700 ~/.config/home'
 for d in movies shows; do
   remote "test -d /var/srv/media/$d" || die "/var/srv/media/$d does not exist (is the media disk mounted at /var/srv/media?)"
 done
@@ -238,7 +253,7 @@ else
 fi
 
 log "units and settings"
-units_hash="$(cd "$host_dir" && { cat quadlet/* systemd/* traefik/* beszel/* llama/* home.env vaultwarden.env llama.env quadlet-optional/tmdb.conf; echo "$tailnet_ip"; } | sha256sum | cut -d' ' -f1)"
+units_hash="$(cd "$host_dir" && { cat quadlet/* systemd/* traefik/* send-filter/* beszel/* llama/* home.env vaultwarden.env llama.env quadlet-optional/tmdb.conf; echo "$tailnet_ip"; } | sha256sum | cut -d' ' -f1)"
 note units "$units_hash"
 if [ "$(old units)" != "$units_hash" ]; then changed=1; fi
 # The language model restarts only when its own files change: a restart loads 15 GB again.
@@ -249,6 +264,12 @@ llama_action=start
 (cd "$host_dir/quadlet" && tar -c .) | remote 'tar -x -C ~/.config/containers/systemd --no-same-owner'
 (cd "$host_dir/systemd" && tar -c .) | remote 'tar -x -C ~/.config/systemd/user --no-same-owner'
 (cd "$host_dir/traefik" && tar -c traefik.yml dynamic.yml) | remote 'tar -x -C ~/.config/home/traefik --no-same-owner'
+(cd "$host_dir/send-filter" && tar -c haproxy.cfg) | remote 'tar -x -C ~/.config/home/send-filter --no-same-owner'
+# The public Send page's tunnel: only with its token. Without it, its unit goes, so it does not start at boot.
+if [ -z "$tunnel_id" ]; then
+  log "no hosts/home/secrets/cloudflare-tunnel-token: the public Send page's tunnel (cloudflared) is left out (RUNBOOK.md, \"Sharing from the vault (Send)\")"
+  remote 'systemctl --user stop cloudflared.service 2>/dev/null; rm -f ~/.config/containers/systemd/cloudflared.container'
+fi
 sed "s/$tailnet_ip_mark/$tailnet_ip/" "$publish_conf" | remote 'cat > ~/.config/containers/systemd/traefik.container.d/publish.conf'
 remote 'cat > ~/.config/home/home.env && chmod 600 ~/.config/home/home.env' <"$host_dir/home.env"
 remote 'cat > ~/.config/home/vaultwarden.env && chmod 600 ~/.config/home/vaultwarden.env' <"$host_dir/vaultwarden.env"
@@ -288,32 +309,42 @@ remote "systemctl --user $action beszel.service beszel-socket-proxy.service" || 
 remote "systemctl --user $action beszel-pair.service" || die "beszel-pair failed (journalctl --user -u beszel-pair)"
 remote "systemctl --user $action beszel-agent.service" || die "beszel-agent did not start (journalctl --user -u beszel-agent)"
 remote "systemctl --user $action home-server.service" || die "home-server did not start: if the image pull is denied, podman login ghcr.io on the host (journalctl --user -u home-server)"
+remote "systemctl --user $action send-filter.service" || die "send-filter did not start (journalctl --user -u send-filter)"
 remote "systemctl --user $action traefik.service" || die "traefik did not start (journalctl --user -u traefik)"
+if [ -n "$tunnel_id" ]; then
+  remote "systemctl --user $action cloudflared.service" || die "cloudflared did not start (journalctl --user -u cloudflared)"
+fi
 remote 'systemctl --user enable --now postgres-backup.timer vaultwarden-backup.timer podman-auto-update.timer' >/dev/null
 
 # ---- DNS: each app name is an A record (DNS only, not proxied) to the host's tailnet address ----
-# Off the tailnet that address leads nowhere. Created when missing, corrected when it differs, else left.
+# Off the tailnet that address leads nowhere. The public Send page's name is a proxied CNAME to its tunnel. Created
+# when missing, corrected when it differs, else left.
 cf() { # cf <method> <path> [json]: Cloudflare's API; the token goes in on a file descriptor, never a command line
   curl -fsS --max-time 20 -X "$1" -H @<(printf 'Authorization: Bearer %s\n' "$(cat "$secrets_dir/cloudflare-dns-token")") \
     -H 'Content-Type: application/json' ${3:+--data "$3"} "https://api.cloudflare.com/client/v4$2"
 }
-dns_record() { # dns_record <name>
-  local name="$1" zone_id rec body
+dns_record() { # dns_record <name> <type> <content> <proxied: true|false> <comment>
+  local name="$1" type="$2" content="$3" proxied="$4" zone_id rec body
   zone_id="$(cf GET '/zones?per_page=50' | jq -r --arg n "$name" '[.result[] | select(.name as $z | $n == $z or ($n | endswith("." + $z)))][0].id // empty')" ||
     die "Cloudflare refused the token (hosts/home/secrets/cloudflare-dns-token; RUNBOOK.md, \"The entry point\")"
   [ -n "$zone_id" ] || die "the Cloudflare token sees no zone for $name (it needs Zone Read and DNS Edit on that zone)"
-  rec="$(cf GET "/zones/$zone_id/dns_records?type=A&name=$name" | jq -c '.result[0] // empty')" || die "Cloudflare: cannot read the records of $name"
-  body="$(jq -nc --arg n "$name" --arg ip "$tailnet_ip" '{type: "A", name: $n, content: $ip, proxied: false, ttl: 1, comment: "tailnet only: Traefik on the home server (scripts/deploy-home.sh)"}')"
+  rec="$(cf GET "/zones/$zone_id/dns_records?type=$type&name=$name" | jq -c '.result[0] // empty')" || die "Cloudflare: cannot read the records of $name"
+  body="$(jq -nc --arg n "$name" --arg t "$type" --arg c "$content" --argjson p "$proxied" --arg m "$5" '{type: $t, name: $n, content: $c, proxied: $p, ttl: 1, comment: $m}')"
   if [ -z "$rec" ]; then
     cf POST "/zones/$zone_id/dns_records" "$body" >/dev/null || die "Cloudflare: cannot create the record of $name"
     log "DNS $name: created"
-  elif [ "$(jq -r '"\(.content) \(.proxied)"' <<<"$rec")" != "$tailnet_ip false" ]; then
+  elif [ "$(jq -r '"\(.content) \(.proxied)"' <<<"$rec")" != "$content $proxied" ]; then
     cf PUT "/zones/$zone_id/dns_records/$(jq -r .id <<<"$rec")" "$body" >/dev/null || die "Cloudflare: cannot update the record of $name"
-    log "DNS $name: corrected to the tailnet address"
+    log "DNS $name: corrected to $content"
   fi
 }
 log "DNS"
-for name in "$home_host" "$vault_host"; do dns_record "$name"; done
+for name in "$home_host" "$vault_host"; do
+  dns_record "$name" A "$tailnet_ip" false "tailnet only: Traefik on the home server (scripts/deploy-home.sh)"
+done
+if [ -n "$tunnel_id" ]; then
+  dns_record "$send_host" CNAME "$tunnel_id.cfargotunnel.com" true "public Send page: Cloudflare Tunnel to the home server (scripts/deploy-home.sh)"
+fi
 
 log "health"
 ok=0
@@ -358,7 +389,28 @@ wait_through_traefik() { # wait_through_traefik <name> <path>
 wait_through_traefik "$home_host" /healthz
 wait_through_traefik "$vault_host" /alive
 wait_through_traefik "$home_host" "$monitor_path/api/health"
-log "home-server, postgres, valkey, vaultwarden, llama-server, snowflake, the monitor and traefik are healthy; https://$home_host, https://$home_host$monitor_path and https://$vault_host answer"
+# The public Send page's entry point, as cloudflared sees it (a throwaway curl container on the share network): the
+# Send page's settings answer; sign-in, sync and admin do not.
+share_code() { # share_code <method> <path> [form]: the HTTP status from Traefik's share entry point
+  remote "podman run --rm --network share '$curl_image' -sS -o /dev/null -w '%{http_code}' --max-time 10 -X '$1' -H 'Host: $send_host' ${3:+-H 'Content-Type: application/x-www-form-urlencoded' --data '$3'} 'http://traefik:8444$2'"
+}
+[ "$(share_code GET /api/config)" = 200 ] || die "the share entry point does not answer /api/config (journalctl --user -u traefik)"
+for p in /api/sync /admin /api/accounts/profile; do
+  [ "$(share_code GET "$p")" = 404 ] || die "the share entry point does not refuse $p (hosts/home/traefik/dynamic.yml, the share-* routers)"
+done
+[ "$(share_code POST /identity/connect/token 'grant_type=password&username=x&password=x&client_id=web&scope=api')" = 404 ] ||
+  die "the share entry point lets a sign-in through (journalctl --user -u send-filter)"
+if [ -n "$tunnel_id" ]; then
+  # Through Cloudflare, as a visitor sees it. A new tunnel and record can take a minute.
+  public_code() { curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "$send_origin$1" 2>/dev/null || true; }
+  for _ in $(seq 1 24); do [ "$(public_code /api/config)" = 200 ] && break; sleep 5; done
+  if [ "$(public_code /api/config)" = 200 ]; then
+    [ "$(public_code /api/sync)" = 404 ] || die "$send_origin/api/sync is not refused (the tunnel's public hostname must be http://traefik:8444)"
+  else
+    log "WARNING: $send_origin/api/config does not answer: the tunnel's public hostname in Cloudflare must be $send_host -> http://traefik:8444 (journalctl --user -u cloudflared)"
+  fi
+fi
+log "home-server, postgres, valkey, vaultwarden, llama-server, snowflake, the monitor and traefik are healthy; https://$home_host, https://$home_host$monitor_path and https://$vault_host answer; the share entry point passes only the Send page"
 
 printf '%s' "$new_state" | remote 'cat > ~/.config/home/deployed.state && chmod 600 ~/.config/home/deployed.state'
 log "done"

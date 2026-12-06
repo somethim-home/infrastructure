@@ -1,0 +1,31 @@
+# send-filter: HAProxy between Traefik's public `share` entry point and the vault, for two requests of the Send page
+# (hosts/home/send-filter/haproxy.cfg): the token request may only be a Send's (grant_type=send_access), never a
+# sign-in; a file Send's download URL gets the public name. Publishes no port and has no route out: only on the
+# internal `edge` network, where Traefik reaches it and it reaches the vault. RUNBOOK.md, "Sharing from the vault
+# (Send)". 3.2.28-alpine (LTS), pinned by the multi-arch index digest; move it by hand.
+[Unit]
+Description=send-filter (the Send page's token and file filter)
+Wants=network-online.target vaultwarden.service
+After=network-online.target vaultwarden.service
+
+[Container]
+ContainerName=send-filter
+Image=docker.io/library/haproxy:3.2.28-alpine@sha256:6e68cf7542cc9e23f052ce6bf95af9d3373685fe1f766caa58a6620188f34099
+Network=edge.network
+User=99:99
+ReadOnly=true
+DropCapability=ALL
+NoNewPrivileges=true
+Memory=64m
+PidsLimit=64
+# haproxy.cfg, copied by the deploy. :z, so files the deploy writes later stay readable.
+Volume=%h/.config/home/send-filter:/usr/local/etc/haproxy:ro,z
+# DOMAIN and SEND_ORIGIN (no secret): the file URL's two names.
+EnvironmentFile=%h/.config/home/vaultwarden.env
+
+[Service]
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
