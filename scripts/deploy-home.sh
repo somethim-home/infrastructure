@@ -44,6 +44,10 @@ remote() { ssh "${ssh_opts[@]}" "$target" "$@"; }
 # "gen" ones are made by --init-secrets (hex, so they fit a URL).
 generated=(secret-key data-key postgres-password valkey-password beszel-password beszel-agent-token)
 required=(secret-key data-key smtp-password postgres-password valkey-password cloudflare-dns-token beszel-password beszel-agent-token)
+# HOME_MAILER=log writes mail to the log and sends none: the SMTP password is then not needed, and its podman secret
+# (home-server.container mounts it) holds this stand-in.
+mailer_log=log
+smtp_unused=unused-mailer-is-log
 # Traefik's published port: the template's TAILNET_IP becomes the host's `tailscale ip -4`.
 publish_conf="$host_dir/traefik/publish.conf"
 tailnet_ip_mark=TAILNET_IP
@@ -111,7 +115,9 @@ case "$monitor_hub_url" in http://?*) ;; *) die "HOME_MONITOR_HUB_URL in hosts/h
 beszel_env() { # the hub's, the pairing job's and the agent's settings; no secret
   printf 'BESZEL_HUB_APP_URL=%s\nBESZEL_HUB_USER_EMAIL=%s\nHUB_URL=%s\n' "${home_origin%/}$monitor_path" "$(setting home.env HOME_OWNER_EMAIL)" "$monitor_hub_url"
 }
+mailer="$(setting home.env HOME_MAILER)"
 for name in "${required[@]}"; do
+  [ "$name" = smtp-password ] && [ "$mailer" = "$mailer_log" ] && continue
   [ -s "$secrets_dir/$name" ] || die "hosts/home/secrets/$name is missing or empty (./scripts/deploy-home.sh --init-secrets makes all but smtp-password and cloudflare-dns-token)"
 done
 for name in postgres-password valkey-password; do
@@ -147,7 +153,7 @@ secret_value() {
   case "$1" in
     home-secret-key) cat "$secrets_dir/secret-key" ;;
     home-data-key) cat "$secrets_dir/data-key" ;;
-    home-smtp-password) cat "$secrets_dir/smtp-password" ;;
+    home-smtp-password) if [ "$mailer" = "$mailer_log" ]; then printf '%s' "$smtp_unused"; else cat "$secrets_dir/smtp-password"; fi ;;
     home-tmdb-read-token) cat "$secrets_dir/tmdb-read-token" ;;
     cloudflare-dns-token) cat "$secrets_dir/cloudflare-dns-token" ;;
     beszel-password) cat "$secrets_dir/beszel-password" ;;
