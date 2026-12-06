@@ -1,0 +1,58 @@
+# llama.cpp's llama-server: the local language model on the GPU (CDI), with an OpenAI-compatible API at /v1. Publishes
+# no port, has no Traefik route, no DNS name and no authentication: it is only on the internal `llama` network, shared
+# with home-server alone (which finds it at HOME_LLM_URL). No route out: llama-model downloads the model before it
+# starts (RUNBOOK.md, "Local language model (llama.cpp)"). Every setting is an LLAMA_ARG_* variable in
+# ~/.config/home/llama.env (hosts/home/llama.env, not committed). v1.1.1 (with the Inkling 2 loop architecture of
+# llama.cpp PR #32694), pinned by the multi-arch index digest; move it by hand.
+[Unit]
+Description=llama-server (local language model)
+Wants=network-online.target
+After=network-online.target llama-model.service
+Requires=llama-model.service
+
+[Container]
+ContainerName=llama-server
+Image=ghcr.io/ggml-org/llama.cpp:server-cuda-v1.1.1@sha256:e401af28fa80f68225d6190cec7e7d4c2743bb14cbfa0ec201a36abf12a4a620
+# llama: home-server, internal. Nothing else.
+Network=llama.network
+User=65532:65532
+ReadOnly=true
+DropCapability=ALL
+NoNewPrivileges=true
+# The CPU part of the model lives here: the experts that LLAMA_ARG_N_CPU_MOE keeps off the GPU (about 3 GB with 6
+# layers), plus the runtime and its buffers. 6 GB leaves the rest of the 16 GB for the other units.
+Memory=6g
+Tmpfs=/tmp
+# The GPU with SELinux on: the device nodes carry no container label, as for home-server.
+SecurityLabelDisable=true
+Volume=llama-models.volume:/models:ro
+
+# The GPU (12 GB) through the CDI spec of the NVIDIA Container Toolkit (nvidia.com/gpu=all).
+AddDevice=nvidia.com/gpu=all
+Environment=NVIDIA_DRIVER_CAPABILITIES=compute,utility
+# The image has no real code for Turing (compute 7.5), only PTX: the driver compiles it at the first start into the
+# CUDA cache under HOME, on the tmpfs.
+Environment=HOME=/tmp
+
+# The model, the context, the GPU split, the cache, the port and the alias (LLAMA_ARG_*); no secrets.
+EnvironmentFile=%h/.config/home/llama.env
+# The one flag with no LLAMA_ARG_* variable: the CPU experts stay on the CPU for prompts too (the model card's setting).
+Exec=--no-op-offload
+
+# curl is in the image (its own health check uses it).
+HealthCmd=["sh", "-c", "curl -fsS -o /dev/null http://127.0.0.1:$${LLAMA_ARG_PORT}/health"]
+HealthInterval=30s
+HealthTimeout=10s
+# Loading 15 GB and the first PTX compile take minutes.
+HealthStartPeriod=15m
+HealthRetries=3
+Notify=healthy
+
+[Service]
+Restart=always
+RestartSec=5
+# The first start pulls the image (about 3 GB) and loads the model.
+TimeoutStartSec=1800
+
+[Install]
+WantedBy=default.target

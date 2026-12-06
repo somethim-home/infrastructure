@@ -1,0 +1,31 @@
+# One-shot, before llama-server: downloads the pinned model file from Hugging Face into the llama-models volume,
+# verifies its size and sha256, and renames it into place only then. When the verified file is already there, it does
+# nothing. The file, the revision, the size and the sum come from ~/.config/home/llama.env (hosts/home/llama.env, not
+# committed). The script: hosts/home/llama/download.sh. Alone on its own route out, llama-download. curl 8.22.0, pinned
+# by digest (as beszel-pair).
+[Unit]
+Description=Download the language model for llama-server
+Wants=network-online.target
+After=network-online.target
+
+[Container]
+ContainerName=llama-model
+Image=docker.io/curlimages/curl:8.22.0@sha256:58adaa4e8dca9c988bae2aba4ab3434a0bb2da16bbe3f92dec39ec7785166777
+Network=llama-download.network
+User=65532:65532
+ReadOnly=true
+DropCapability=ALL
+NoNewPrivileges=true
+Memory=256m
+Tmpfs=/tmp
+Volume=llama-models.volume:/models
+Volume=%h/.config/home/llama/download.sh:/download.sh:ro,z
+# LLAMA_ARG_MODEL (the path in the volume), LLAMA_MODEL_REPO, LLAMA_MODEL_REVISION, LLAMA_MODEL_SIZE, LLAMA_MODEL_SHA256.
+EnvironmentFile=%h/.config/home/llama.env
+Exec=sh /download.sh
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# About 15 GB: hours on a slow line. The deploy shows the progress; a stopped download continues at the next start.
+TimeoutStartSec=4h

@@ -70,7 +70,7 @@ fi
 [ -f "$host_dir/home.env" ] || die "hosts/home/home.env is missing (copy home.env.example and edit it)"
 grep -q 'example\.com\|example-tailnet' "$host_dir/home.env" && die "hosts/home/home.env still holds example values"
 [ -f "$host_dir/vaultwarden.env" ] || die "hosts/home/vaultwarden.env is missing (copy vaultwarden.env.example)"
-[ -f "$host_dir/ollama.env" ] || die "hosts/home/ollama.env is missing (copy ollama.env.example)"
+[ -f "$host_dir/llama.env" ] || die "hosts/home/llama.env is missing (copy llama.env.example)"
 # The app names, each set once: Home's public origin and the vault's DOMAIN. Traefik routes them, the DNS step
 # points them at the host.
 setting() { sed -n "s/^$2=//p" "$host_dir/$1" | tail -n 1; }
@@ -83,11 +83,26 @@ home_host="$(host_of "$home_origin")"
 vault_host="$(host_of "$vault_origin")"
 [ "$home_host" != "$vault_host" ] || die "Home and the vault need two different names (HOME_PUBLIC_ORIGIN, DOMAIN)"
 case "$home_host$vault_host" in *.ts.net*) die "the app names are tailnet names; they are names under your domain now (RUNBOOK.md, \"The entry point\")" ;; esac
-# Ollama: home-server finds it at HOME_OLLAMA_URL; Ollama listens on OLLAMA_HOST. One port, set in both.
-port_of() { local u="${1%/}"; [[ "$u" =~ :([0-9]+)$ ]] && printf '%s' "${BASH_REMATCH[1]}"; } # ...:<port>[/] -> port
-ollama_url="$(setting home.env HOME_OLLAMA_URL)"
-ollama_port="$(port_of "$(setting ollama.env OLLAMA_HOST)")" || die "OLLAMA_HOST in hosts/home/ollama.env must end in :<port>"
-[ "$(port_of "$ollama_url")" = "$ollama_port" ] || die "HOME_OLLAMA_URL in hosts/home/home.env must be http://ollama:$ollama_port (OLLAMA_HOST's port)"
+# The language model: home-server finds llama-server at HOME_LLM_URL; llama-server listens on LLAMA_ARG_PORT. One
+# port, set in both. The container name, the network, the volume's path and the curl image come from the units.
+unit_value() { sed -n "s/^$2=//p" "$host_dir/quadlet/$1" | head -n 1; } # unit_value <unit file> <key>
+llama_name="$(unit_value llama-server.container ContainerName)"
+llama_net="$(unit_value llama.network NetworkName)"
+llama_models_dir="$(unit_value llama-server.container Volume | sed -n 's/^llama-models\.volume:\([^:]*\).*/\1/p')"
+curl_image="$(unit_value llama-model.container Image)"
+llm_url="$(setting home.env HOME_LLM_URL)"
+llm_url="${llm_url%/}"
+llama_port="$(setting llama.env LLAMA_ARG_PORT)"
+[[ "$llama_port" =~ ^[0-9]+$ ]] || die "LLAMA_ARG_PORT in hosts/home/llama.env must be a port number"
+[ "$llm_url" = "http://$llama_name:$llama_port" ] || die "HOME_LLM_URL in hosts/home/home.env must be http://$llama_name:$llama_port (LLAMA_ARG_PORT's port)"
+llm_alias="$(setting llama.env LLAMA_ARG_ALIAS)"
+llm_model="$(setting llama.env LLAMA_ARG_MODEL)"
+[[ "$llm_alias" =~ ^[A-Za-z0-9._-]+$ ]] || die "LLAMA_ARG_ALIAS in hosts/home/llama.env must be one name (letters, digits, . _ -)"
+[[ "$llm_model" =~ ^$llama_models_dir/[A-Za-z0-9._-]+\.gguf$ ]] || die "LLAMA_ARG_MODEL in hosts/home/llama.env must be $llama_models_dir/<file>.gguf"
+[[ "$(setting llama.env LLAMA_MODEL_REPO)" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || die "LLAMA_MODEL_REPO in hosts/home/llama.env must be <owner>/<repository>"
+[[ "$(setting llama.env LLAMA_MODEL_REVISION)" =~ ^[0-9a-f]{40}$ ]] || die "LLAMA_MODEL_REVISION in hosts/home/llama.env must be a full commit hash (a pin, not a branch)"
+[[ "$(setting llama.env LLAMA_MODEL_SIZE)" =~ ^[1-9][0-9]*$ ]] || die "LLAMA_MODEL_SIZE in hosts/home/llama.env must be the file's size in bytes"
+[[ "$(setting llama.env LLAMA_MODEL_SHA256)" =~ ^[0-9a-f]{64}$ ]] || die "LLAMA_MODEL_SHA256 in hosts/home/llama.env must be the file's sha256 (64 hex digits)"
 # The monitor (Beszel): a path of Home's name. The hub's settings (beszel.env) are made from home.env here.
 monitor_path="$(setting home.env HOME_MONITOR_PATH)"
 monitor_hub_url="$(setting home.env HOME_MONITOR_HUB_URL)"
@@ -168,7 +183,7 @@ tailnet_ip="$(remote 'tailscale ip -4' | head -n 1)"
 if remote 'tailscale serve status 2>/dev/null' | grep -q 'proxy'; then
   die "tailscale serve is still on: run sudo tailscale serve reset on the host (Traefik is the entry point now)"
 fi
-remote 'mkdir -p ~/.config/containers/systemd/home-server.container.d ~/.config/containers/systemd/traefik.container.d ~/.config/home/traefik ~/.config/home/beszel ~/.config/home ~/.config/systemd/user && chmod 700 ~/.config/home'
+remote 'mkdir -p ~/.config/containers/systemd/home-server.container.d ~/.config/containers/systemd/traefik.container.d ~/.config/home/traefik ~/.config/home/beszel ~/.config/home/llama ~/.config/home ~/.config/systemd/user && chmod 700 ~/.config/home'
 for d in movies shows; do
   remote "test -d /var/srv/media/$d" || die "/var/srv/media/$d does not exist (is the media disk mounted at /var/srv/media?)"
 done
@@ -211,18 +226,27 @@ else
 fi
 
 log "units and settings"
-units_hash="$(cd "$host_dir" && { cat quadlet/* systemd/* traefik/* beszel/* home.env vaultwarden.env ollama.env quadlet-optional/tmdb.conf; echo "$tailnet_ip"; } | sha256sum | cut -d' ' -f1)"
+units_hash="$(cd "$host_dir" && { cat quadlet/* systemd/* traefik/* beszel/* llama/* home.env vaultwarden.env llama.env quadlet-optional/tmdb.conf; echo "$tailnet_ip"; } | sha256sum | cut -d' ' -f1)"
 note units "$units_hash"
 if [ "$(old units)" != "$units_hash" ]; then changed=1; fi
+# The language model restarts only when its own files change: a restart loads 15 GB again.
+llama_hash="$(cd "$host_dir" && cat quadlet/llama* llama/* llama.env | sha256sum | cut -d' ' -f1)"
+note llama "$llama_hash"
+llama_action=start
+[ "$(old llama)" != "$llama_hash" ] && llama_action=restart
 (cd "$host_dir/quadlet" && tar -c .) | remote 'tar -x -C ~/.config/containers/systemd --no-same-owner'
 (cd "$host_dir/systemd" && tar -c .) | remote 'tar -x -C ~/.config/systemd/user --no-same-owner'
 (cd "$host_dir/traefik" && tar -c traefik.yml dynamic.yml) | remote 'tar -x -C ~/.config/home/traefik --no-same-owner'
 sed "s/$tailnet_ip_mark/$tailnet_ip/" "$publish_conf" | remote 'cat > ~/.config/containers/systemd/traefik.container.d/publish.conf'
 remote 'cat > ~/.config/home/home.env && chmod 600 ~/.config/home/home.env' <"$host_dir/home.env"
 remote 'cat > ~/.config/home/vaultwarden.env && chmod 600 ~/.config/home/vaultwarden.env' <"$host_dir/vaultwarden.env"
-remote 'cat > ~/.config/home/ollama.env && chmod 600 ~/.config/home/ollama.env' <"$host_dir/ollama.env"
+remote 'cat > ~/.config/home/llama.env && chmod 600 ~/.config/home/llama.env' <"$host_dir/llama.env"
 beszel_env | remote 'cat > ~/.config/home/beszel.env && chmod 600 ~/.config/home/beszel.env'
 (cd "$host_dir/beszel" && tar -c pair.sh) | remote 'tar -x -C ~/.config/home/beszel --no-same-owner'
+(cd "$host_dir/llama" && tar -c download.sh) | remote 'tar -x -C ~/.config/home/llama --no-same-owner'
+# Ollama is gone (llama-server replaces it): stop it and remove its units and settings, so it does not start again.
+# Its volume ollama-models stays until the owner removes it (RUNBOOK.md, "Local language model (llama.cpp)").
+remote 'systemctl --user stop ollama.service 2>/dev/null; cd ~/.config/containers/systemd && rm -f ollama.container ollama.network ollama-out.network ollama-models.volume ~/.config/home/ollama.env'
 
 log "daemon-reload and start"
 remote 'systemctl --user daemon-reload'
@@ -231,7 +255,20 @@ action=start
 # Dependencies first; the backup is a timer.
 remote "systemctl --user $action postgres.service valkey.service" || die "postgres or valkey did not start (journalctl --user -u postgres)"
 remote "systemctl --user $action vaultwarden.service" || die "vaultwarden did not start (journalctl --user -u vaultwarden)"
-remote "systemctl --user $action ollama.service" || die "ollama did not start (journalctl --user -u ollama)"
+# The model download first (15 GB the first time): queued, then watched, with the size so far every 30 seconds. Its
+# unit's TimeoutStartSec limits the wait. A restart of llama-model also restarts a running llama-server (Requires=), so
+# llama-server then only needs `start`, which waits for that restart and its health.
+remote "systemctl --user $llama_action --no-block llama-model.service"
+llm_part="$llm_model.part"
+llm_mb="$(($(setting llama.env LLAMA_MODEL_SIZE) / 1000000))"
+while remote 'systemctl --user list-jobs --no-legend llama-model.service' | grep -q . ||
+  [ "$(remote 'systemctl --user show -p ActiveState --value llama-model.service')" = activating ]; do
+  have="$(remote "podman exec llama-model stat -c %s '$llm_part' 2>/dev/null" || true)"
+  [[ "$have" =~ ^[0-9]+$ ]] && log "llama-model: $((have / 1000000)) of $llm_mb MB"
+  sleep 30
+done
+remote 'systemctl --user is-active --quiet llama-model.service' || die "the model download failed (journalctl --user -u llama-model)"
+remote 'systemctl --user start llama-server.service' || die "llama-server did not start (journalctl --user -u llama-server)"
 remote "systemctl --user $action snowflake.service" || die "snowflake did not start (journalctl --user -u snowflake)"
 # The monitor: the agent's read-only window on Podman needs the user's Podman socket.
 remote 'systemctl --user enable --now podman.socket' >/dev/null
@@ -277,10 +314,17 @@ remote 'podman exec postgres pg_isready -U home -d home' >/dev/null || die "post
 remote 'podman healthcheck run valkey' >/dev/null || die "valkey is not healthy"
 remote 'podman healthcheck run vaultwarden' >/dev/null || die "vaultwarden is not healthy (journalctl --user -u vaultwarden)"
 remote 'podman healthcheck run traefik' >/dev/null || die "traefik is not healthy (journalctl --user -u traefik)"
-remote 'podman healthcheck run ollama' >/dev/null || die "ollama is not healthy (journalctl --user -u ollama)"
-# Ollama runs without the GPU when CDI fails, only slowly: a warning, not a stop.
-remote "podman logs ollama 2>&1 | grep -qi 'inference compute.*library=cuda'" ||
-  log "WARNING: ollama found no CUDA GPU (podman logs ollama; nvidia-ctk cdi list on the host)"
+remote "podman healthcheck run $llama_name" >/dev/null || die "llama-server is not healthy (journalctl --user -u llama-server)"
+# As home-server sees it: a throwaway curl container on the llama network asks HOME_LLM_URL for /health and one token.
+llm_ask() { # llm_ask <path> [json]
+  remote "podman run --rm --network '$llama_net' '$curl_image' -fsS --max-time 300 ${2:+-H 'Content-Type: application/json' -d '$2'} '$llm_url$1'"
+}
+llm_ask /health >/dev/null || die "llama-server does not answer $llm_url/health on the $llama_net network"
+llm_ask /v1/chat/completions "{\"model\":\"$llm_alias\",\"messages\":[{\"role\":\"user\",\"content\":\"Say OK.\"}],\"max_tokens\":1}" | grep -q '"choices"' ||
+  die "llama-server gives no answer at $llm_url/v1/chat/completions (journalctl --user -u llama-server)"
+# llama-server runs on the CPU when CDI fails, only slowly: a warning, not a stop.
+remote "podman logs $llama_name 2>&1 | grep -q 'found [1-9][0-9]* CUDA devices'" ||
+  log "WARNING: llama-server found no CUDA device (podman logs llama-server; nvidia-ctk cdi list on the host)"
 # Snowflake has no shell for a health command: its unit must be running.
 remote 'systemctl --user is-active --quiet snowflake.service' || die "snowflake is not running (journalctl --user -u snowflake)"
 remote 'podman healthcheck run beszel' >/dev/null || die "the monitor hub is not healthy (journalctl --user -u beszel)"
@@ -300,7 +344,7 @@ wait_through_traefik() { # wait_through_traefik <name> <path>
 wait_through_traefik "$home_host" /healthz
 wait_through_traefik "$vault_host" /alive
 wait_through_traefik "$home_host" "$monitor_path/api/health"
-log "home-server, postgres, valkey, vaultwarden, ollama, snowflake, the monitor and traefik are healthy; https://$home_host, https://$home_host$monitor_path and https://$vault_host answer"
+log "home-server, postgres, valkey, vaultwarden, llama-server, snowflake, the monitor and traefik are healthy; https://$home_host, https://$home_host$monitor_path and https://$vault_host answer"
 
 printf '%s' "$new_state" | remote 'cat > ~/.config/home/deployed.state && chmod 600 ~/.config/home/deployed.state'
 log "done"

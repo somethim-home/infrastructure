@@ -4,7 +4,8 @@
 #   HOME_PUBLIC_ORIGIN (hosts/home/home.env)        -> home-server
 #   DOMAIN             (hosts/home/vaultwarden.env)  -> vaultwarden
 # and the monitor is a path of Home's name: HOME_MONITOR_PATH (home.env) -> beszel, at HOME_MONITOR_HUB_URL.
-# Ollama has no route here, on purpose: it has no authentication, and only home-server reaches it.
+# llama-server (the language model) has no route here, on purpose: it has no authentication, and only home-server
+# reaches it.
 http:
   routers:
     home:

@@ -1,3 +1,0 @@
-# Ollama's route out, to pull models (`ollama pull`). Nothing else is on it, and nothing is published on it.
-[Network]
-NetworkName=ollama-out

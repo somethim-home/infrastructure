@@ -1,0 +1,4 @@
+# The model download's route out (Hugging Face). Only the one-shot llama-model job is on it, and nothing is published
+# on it. llama-server itself has no route out.
+[Network]
+NetworkName=llama-download

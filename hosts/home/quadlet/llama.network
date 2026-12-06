@@ -1,0 +1,6 @@
+# The language model's network: home-server and llama-server only. Internal: no route out of it and nothing published
+# from it. llama-server has no authentication, so only home-server reaches it (HOME_LLM_URL in home.env); Traefik has
+# no route to it.
+[Network]
+NetworkName=llama
+Internal=true

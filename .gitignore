@@ -8,6 +8,6 @@ vars.json
 # The Home host: local settings and secrets, never committed
 hosts/home/home.env
 hosts/home/vaultwarden.env
-hosts/home/ollama.env
+hosts/home/llama.env
 hosts/home/secrets/*
 !hosts/home/secrets/.gitkeep

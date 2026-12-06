@@ -1,0 +1,6 @@
+# The language model file (GGUF), written by llama-model and read only by llama-server. Not backed up: the pinned file
+# downloads again (RUNBOOK.md, "Local language model (llama.cpp)").
+[Volume]
+VolumeName=llama-models
+User=65532
+Group=65532

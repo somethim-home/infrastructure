@@ -27,20 +27,35 @@ grep -q '^    address: ":8443"$' "$t/traefik.yml" || fail "Traefik's websecure e
 grep -q '^    address: "127.0.0.1:8082"$' "$t/traefik.yml" || fail "Traefik's ping is not on the container's loopback"
 # Networks: the apps only on internal ones (plus home-server's route out); Traefik on edge and its own route out.
 grep -q '^Internal=true$' "$q/edge.network" || fail "the edge network is not internal"
-[ "$(grep -h '^Network=' "$q/home-server.container" | sort | tr '\n' ' ')" = "Network=backend.network Network=edge.network Network=home.network Network=ollama.network " ] || fail "home-server's networks are not edge, home, backend and ollama"
+[ "$(grep -h '^Network=' "$q/home-server.container" | sort | tr '\n' ' ')" = "Network=backend.network Network=edge.network Network=home.network Network=llama.network " ] || fail "home-server's networks are not edge, home, backend and llama"
 [ "$(grep -h '^Network=' "$q/vaultwarden.container")" = "Network=edge.network" ] || fail "vaultwarden is on a network besides edge"
 [ "$(grep -h '^Network=' "$q/traefik.container" | sort | tr '\n' ' ')" = "Network=edge-out.network Network=edge.network " ] || fail "traefik's networks are not edge and edge-out"
 # on() <network>: the units on it, sorted, space separated.
 on() { grep -l "^Network=$1.network$" "$q"/*.container | xargs -n1 basename | sort | tr '\n' ' '; }
-# Ollama has no authentication: on the internal ollama network with home-server alone, its own route out, no route in Traefik.
-grep -q '^Internal=true$' "$q/ollama.network" || fail "the ollama network is not internal"
-[ "$(grep -h '^Network=' "$q/ollama.container" | sort | tr '\n' ' ')" = "Network=ollama-out.network Network=ollama.network " ] || fail "ollama's networks are not ollama and ollama-out"
-[ "$(on ollama)" = "home-server.container ollama.container " ] || fail "a unit besides home-server and ollama is on the ollama network"
-[ "$(on ollama-out)" = "ollama.container " ] || fail "a unit besides ollama is on ollama-out"
-! grep -v '^ *#' "$t/dynamic.yml" | grep -qi 'ollama' || fail "dynamic.yml has a route to Ollama"
-grep -q '^AddDevice=nvidia.com/gpu=all$' "$q/ollama.container" || fail "ollama has no GPU through CDI"
-grep -q '^Volume=ollama-models.volume:' "$q/ollama.container" || fail "ollama's models are not in the ollama-models volume"
-grep -q '^HOME_OLLAMA_URL=http://ollama:' "$root/hosts/home/home.env.example" || fail "home.env.example does not point home-server at ollama"
+# llama-server has no authentication: only on the internal llama network, with home-server alone; no route out, no
+# route in Traefik. The model comes from the one-shot llama-model, alone on its own route out (llama-download).
+grep -q '^Internal=true$' "$q/llama.network" || fail "the llama network is not internal"
+[ "$(grep -h '^Network=' "$q/llama-server.container")" = "Network=llama.network" ] || fail "llama-server is on a network besides llama"
+[ "$(on llama)" = "home-server.container llama-server.container " ] || fail "a unit besides home-server and llama-server is on the llama network"
+! grep -q '^Internal=' "$q/llama-download.network" || fail "the llama-download network has no route out"
+[ "$(grep -h '^Network=' "$q/llama-model.container")" = "Network=llama-download.network" ] || fail "llama-model is on a network besides llama-download"
+[ "$(on llama-download)" = "llama-model.container " ] || fail "a unit besides llama-model is on llama-download"
+! grep -v '^ *#' "$t/dynamic.yml" | grep -qi 'llama' || fail "dynamic.yml has a route to llama-server"
+! grep -rqi 'ollama' "$q" "$t" "$root/hosts/home/"*.example || fail "an Ollama unit or setting is still in hosts/home"
+grep -q '^AddDevice=nvidia.com/gpu=all$' "$q/llama-server.container" || fail "llama-server has no GPU through CDI"
+for u in llama-server llama-model; do
+  for k in ReadOnly=true DropCapability=ALL NoNewPrivileges=true User=65532:65532 'Memory=[0-9]'; do
+    grep -q "^$k" "$q/$u.container" || fail "$u lacks $k"
+  done
+done
+# One volume, at one path: llama-model writes it, llama-server only reads it; LLAMA_ARG_MODEL is a file in it.
+models_dir="$(sed -n 's/^Volume=llama-models\.volume:\([^:]*\):ro$/\1/p' "$q/llama-server.container")"
+[ -n "$models_dir" ] || fail "llama-server does not mount llama-models read-only"
+grep -qx "Volume=llama-models.volume:$models_dir" "$q/llama-model.container" || fail "llama-model does not write llama-models at llama-server's path"
+grep -q "^LLAMA_ARG_MODEL=$models_dir/" "$root/hosts/home/llama.env.example" || fail "LLAMA_ARG_MODEL is not in the llama-models volume"
+grep -qx 'Requires=llama-model.service' "$q/llama-server.container" || fail "llama-server does not require the model download"
+grep -q '^After=.*llama-model.service' "$q/llama-server.container" || fail "llama-server does not start after the model download"
+grep -q '^HOME_LLM_URL=http://llama-server:' "$root/hosts/home/home.env.example" || fail "home.env.example does not point home-server at llama-server"
 # Snowflake: alone on its own network (with a route out), no network in common with any other unit; locked down.
 [ "$(grep -h '^Network=' "$q/snowflake.container")" = "Network=snowflake.network" ] || fail "snowflake is on a network besides its own"
 [ "$(on snowflake)" = "snowflake.container " ] || fail "a unit besides snowflake is on the snowflake network"
@@ -97,12 +112,12 @@ if [ -x "$gen" ]; then
   mkdir "$work/units/traefik.container.d" && sed 's/TAILNET_IP/100.64.0.1/' "$t/publish.conf" >"$work/units/traefik.container.d/publish.conf"
   QUADLET_UNIT_DIRS="$work/units" "$gen" --user --dryrun >"$work/q.log" 2>&1 || { cat "$work/q.log"; fail "Quadlet rejects the units"; }
   ! grep -q '^quadlet-generator.*\(Warning\|Error\)' "$work/q.log" || { cat "$work/q.log"; fail "Quadlet warns about the units"; }
-  for s in home-server postgres valkey postgres-backup vaultwarden traefik ollama snowflake beszel beszel-pair beszel-agent beszel-socket-proxy; do grep -q -- "---$s.service---" "$work/q.log" || fail "no $s.service generated"; done
+  for s in home-server postgres valkey postgres-backup vaultwarden traefik llama-server llama-model snowflake beszel beszel-pair beszel-agent beszel-socket-proxy; do grep -q -- "---$s.service---" "$work/q.log" || fail "no $s.service generated"; done
   grep -q 'HOME_TMDB_READ_TOKEN_FILE' "$work/q.log" || fail "the TMDB drop-in did not merge"
   grep -q -- '--publish 100.64.0.1:443:8443' "$work/q.log" || fail "Traefik's publish drop-in did not merge"
   grep -qF -- '--env "POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256\x20--data-checksums"' "$work/q.log" || fail "Postgres initdb loses --data-checksums (quote the Environment= value)"
   [ "$(grep -c -- '--publish' "$work/q.log")" = 1 ] || fail "a service besides traefik publishes a port"
-  ok "Quadlet generates the twelve services; only traefik publishes"
+  ok "Quadlet generates the thirteen services; only traefik publishes"
 else
   echo "skip Quadlet dry run: $gen is not installed"
 fi
@@ -113,9 +128,10 @@ cp "$root/scripts/deploy-home.sh" "$work/r/scripts/"
 cp -r "$q" "$work/r/hosts/home/quadlet"
 cp -r "$t" "$work/r/hosts/home/traefik"
 cp -r "$root/hosts/home/beszel" "$work/r/hosts/home/beszel"
+cp -r "$root/hosts/home/llama" "$work/r/hosts/home/llama"
 sed -e 's/example-tailnet/mytailnet/' -e 's/example\.com/mydomain.org/' "$root/hosts/home/home.env.example" >"$work/r/hosts/home/home.env"
 cp "$root/hosts/home/vaultwarden.env.example" "$work/r/hosts/home/vaultwarden.env"
-cp "$root/hosts/home/ollama.env.example" "$work/r/hosts/home/ollama.env"
+cp "$root/hosts/home/llama.env.example" "$work/r/hosts/home/llama.env"
 if bash "$work/r/scripts/deploy-home.sh" --check >/dev/null 2>&1; then fail "--check passed without secrets"; fi
 printf 'smtp-pass-123456' >"$work/r/hosts/home/secrets/smtp-password"
 printf 'cf-token-throwaway-123456' >"$work/r/hosts/home/secrets/cloudflare-dns-token"
@@ -131,13 +147,20 @@ if bash "$work/r/scripts/deploy-home.sh" --check >/dev/null 2>&1; then fail "--c
 printf 'DOMAIN=https://home.mytailnet.ts.net\n' >"$work/r/hosts/home/vaultwarden.env"
 if bash "$work/r/scripts/deploy-home.sh" --check >/dev/null 2>&1; then fail "--check passed with a tailnet name"; fi
 cp "$work/vw.env" "$work/r/hosts/home/vaultwarden.env"
-# Ollama's port in two places must agree; the monitor's path is one path part.
+# llama-server's port in two places must agree; the model's pin is complete; the monitor's path is one path part.
 cp "$work/r/hosts/home/home.env" "$work/home.env"
-sed -i 's|^HOME_OLLAMA_URL=.*|HOME_OLLAMA_URL=http://ollama:1|' "$work/r/hosts/home/home.env"
-if bash "$work/r/scripts/deploy-home.sh" --check >/dev/null 2>&1; then fail "--check passed with HOME_OLLAMA_URL on another port than OLLAMA_HOST"; fi
+cp "$work/r/hosts/home/llama.env" "$work/llama.env"
+sed -i 's|^HOME_LLM_URL=.*|HOME_LLM_URL=http://llama-server:1|' "$work/r/hosts/home/home.env"
+if bash "$work/r/scripts/deploy-home.sh" --check >/dev/null 2>&1; then fail "--check passed with HOME_LLM_URL on another port than LLAMA_ARG_PORT"; fi
 cp "$work/home.env" "$work/r/hosts/home/home.env"
+sed -i '/^LLAMA_MODEL_SHA256=/d' "$work/r/hosts/home/llama.env"
+if bash "$work/r/scripts/deploy-home.sh" --check >/dev/null 2>&1; then fail "--check passed without LLAMA_MODEL_SHA256"; fi
+cp "$work/llama.env" "$work/r/hosts/home/llama.env"
+sed -i 's|^LLAMA_MODEL_REVISION=.*|LLAMA_MODEL_REVISION=main|' "$work/r/hosts/home/llama.env"
+if bash "$work/r/scripts/deploy-home.sh" --check >/dev/null 2>&1; then fail "--check passed with a branch in place of a pinned revision"; fi
+cp "$work/llama.env" "$work/r/hosts/home/llama.env"
 sed -i 's|^HOME_MONITOR_PATH=.*|HOME_MONITOR_PATH=monitor|' "$work/r/hosts/home/home.env"
 if bash "$work/r/scripts/deploy-home.sh" --check >/dev/null 2>&1; then fail "--check passed with a monitor path that is not /<part>"; fi
 cp "$work/home.env" "$work/r/hosts/home/home.env"
 bash "$work/r/scripts/deploy-home.sh" --check >/dev/null 2>&1 || fail "--check fails after the settings are put back"
-ok "deploy-home.sh --check refuses one name for two apps, tailnet names, Ollama's ports apart and a bad monitor path"
+ok "deploy-home.sh --check refuses one name for two apps, tailnet names, llama-server's ports apart, a model without its sha256 or pin and a bad monitor path"
