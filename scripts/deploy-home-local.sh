@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # The laptop as the Home server while the real one is down: the same Quadlet setup as
 # hosts/home/, as rootless Podman user units under ~/.config/containers/systemd/ (hosts/home-local/).
-# Differs only where it must: image built locally, no GPU, ~/Media folders, localhost:18080.
+# Differs only where it must: image built locally, no GPU, ~/Media folders, and the one entry point,
+# home-local-traefik, on the loopback: http://localhost:18080 (Home) and 127.0.0.1:8222 (the vault, for
+# the laptop's `tailscale serve`). Nothing else publishes a port.
 # Also reachable as `deploy-home.sh --local ...`. RUNBOOK.md, "Testing on the laptop".
 #
 #   deploy-home-local.sh [--build] [--init-secrets]   install units, make missing secrets, start, check health
-#   deploy-home-local.sh --stop | --start             stop / start the three services
+#   deploy-home-local.sh --stop | --start             stop / start Home's services (the vault and Traefik stay)
 #   deploy-home-local.sh --remove [--purge]           stop and remove units (--purge: also volumes and secrets = ALL DATA)
 #
 # MEDLEY_REPO (default ~/Projects/apps/medley) is built into localhost/home-server:dev
@@ -18,7 +20,9 @@ src="$(dirname "$here")/hosts/home-local"
 units="$HOME/.config/containers/systemd"
 conf="$HOME/.config/home-local"
 repo="${MEDLEY_REPO:-$HOME/Projects/apps/medley}"
-port=18080
+port=18080       # Home through home-local-traefik (home-local-traefik.container publishes it)
+vault_port=8222  # the vault through home-local-traefik, for `tailscale serve`
+vault_env="$HOME/.config/home/vaultwarden-local.env"
 image=localhost/home-server:dev
 services=(home-local-postgres home-local-valkey home-local-server)
 secrets=(home-local-secret-key home-local-data-key home-local-postgres-password home-local-valkey-password home-local-database-url home-local-valkey-url)
@@ -42,12 +46,14 @@ case "$mode" in
   start) systemctl --user start home-local-postgres.service home-local-valkey.service home-local-server.service; log "started"; exit 0 ;;
   remove)
     systemctl --user stop "${services[@]/%/.service}" 2>/dev/null || true
+    systemctl --user stop home-local-traefik.service home-local-vaultwarden.service 2>/dev/null || true
     rm -f "$units"/home-local-* "$conf"/home.env
+    rm -rf "$conf"/traefik
     systemctl --user daemon-reload
     if [ "$purge" = 1 ]; then
       podman volume rm -f home-local-data home-local-postgres-data home-local-valkey-data >/dev/null || true
       podman secret rm "${secrets[@]}" >/dev/null 2>&1 || true
-      podman network rm -f home-local-backend home-local-web >/dev/null 2>&1 || true
+      podman network rm -f home-local-backend home-local-web home-local-edge >/dev/null 2>&1 || true
     fi
     log "removed the units"; [ "$purge" = 1 ] && log "purged volumes, secrets and networks"; exit 0 ;;
 esac
@@ -85,7 +91,7 @@ if [ "$build" = 1 ] || ! podman image exists "$image"; then
 fi
 
 # ---- folders, settings, units ----
-mkdir -p "$HOME/Media/Movies" "$HOME/Media/Shows" "$HOME/Media/Books" "$HOME/.local/share/home-server/books" "$HOME/.local/share/home-server/photo-uploads" "$HOME/.local/share/home-server/file-uploads" "$units" "$conf"
+mkdir -p "$HOME/Media/Movies" "$HOME/Media/Shows" "$HOME/Media/Books" "$HOME/.local/share/home-server/books" "$HOME/.local/share/home-server/photo-uploads" "$HOME/.local/share/home-server/file-uploads" "$units" "$conf/traefik"
 chmod 700 "$conf"
 if [ ! -f "$conf/home.env" ]; then
   umask 077
@@ -95,7 +101,8 @@ HOME_OWNER_EMAIL=${HOME_LOCAL_OWNER_EMAIL:-owner@home.localhost}
 HOME_PUBLIC_ORIGIN=http://localhost:$port
 HOME_SERVER_ADDR=0.0.0.0:8080
 HOME_DATA_DIR=/data
-HOME_TRUST_FORWARDED_FOR=0
+# Behind home-local-traefik: the client's address is the last X-Forwarded-For entry.
+HOME_TRUST_FORWARDED_FOR=1
 # No SMTP: mail (setup and sign-in links) goes to the log: journalctl --user -u home-local-server
 HOME_MAILER=log
 HOME_MEDIA_FILMS=/media/films
@@ -109,6 +116,10 @@ HOME_BOOKS_SHELF=/shelf
 EOF
   log "wrote $conf/home.env"
 fi
+# The vault is in daily use: it restarts only when its unit changed.
+vault_changed=0
+cmp -s "$src/quadlet/home-local-vaultwarden.container" "$units/home-local-vaultwarden.container" || vault_changed=1
+cp "$src"/traefik/traefik.yml "$src"/traefik/dynamic.yml "$conf/traefik/"
 cp "$src"/quadlet/* "$units"/
 cp "$src"/quadlet-extra/home-local-* "$units"/ 2>/dev/null || true
 systemctl --user daemon-reload
@@ -116,8 +127,20 @@ systemctl --user cat home-local-server.service >/dev/null 2>&1 || die "Quadlet r
 
 systemctl --user start home-local-postgres.service home-local-valkey.service || die "postgres or valkey did not start (journalctl --user -u home-local-postgres)"
 systemctl --user restart home-local-server.service || die "home-server did not start (journalctl --user -u home-local-server)"
+if [ -f "$vault_env" ] && [ "$vault_changed" = 1 ]; then
+  systemctl --user restart home-local-vaultwarden.service || die "the vault did not start (journalctl --user -u home-local-vaultwarden)"
+fi
+# Last: it takes the ports the apps held before they moved behind it.
+systemctl --user restart home-local-traefik.service || die "traefik did not start (journalctl --user -u home-local-traefik)"
+healthy=0
 for _ in $(seq 1 30); do
-  curl -fsS --max-time 5 "http://localhost:$port/healthz" >/dev/null 2>&1 && { log "healthy: http://localhost:$port"; exit 0; }
+  curl -fsS --max-time 5 "http://localhost:$port/healthz" >/dev/null 2>&1 && { healthy=1; break; }
   sleep 2
 done
-die "http://localhost:$port/healthz does not answer (journalctl --user -u home-local-server)"
+[ "$healthy" = 1 ] || die "http://localhost:$port/healthz does not answer through home-local-traefik (journalctl --user -u home-local-server -u home-local-traefik)"
+log "healthy: http://localhost:$port"
+if [ -f "$vault_env" ]; then
+  curl -fsS --max-time 5 "http://127.0.0.1:$vault_port/alive" >/dev/null 2>&1 ||
+    die "the vault does not answer on 127.0.0.1:$vault_port through home-local-traefik (journalctl --user -u home-local-vaultwarden -u home-local-traefik)"
+  log "healthy: the vault on 127.0.0.1:$vault_port (tailscale serve)"
+fi

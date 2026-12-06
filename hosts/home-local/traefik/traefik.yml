@@ -1,0 +1,39 @@
+# LOCAL TEST COPY of hosts/home/traefik/traefik.yml (RUNBOOK.md, "Testing on the laptop"): the laptop's one entry
+# point, home-local-traefik. Copied by scripts/deploy-home-local.sh to ~/.config/home-local/traefik/. Differs from the
+# server only where it must: plain HTTP on the loopback (no certificate; `tailscale serve` keeps the vault's HTTPS),
+# one entry point per app, so the tailnet reaches the vault and nothing else.
+global:
+  checkNewVersion: false
+  sendAnonymousUsage: false
+log:
+  level: INFO
+entryPoints:
+  # Home: published as 127.0.0.1:18080 (Medley and the browser use http://localhost:18080).
+  home:
+    address: ":8080"
+    http:
+      middlewares:
+        - sec@file
+    transport:
+      respondingTimeouts:
+        readTimeout: 0s
+        writeTimeout: 0s
+        idleTimeout: 600s
+  # The vault: published as 127.0.0.1:8222, which `tailscale serve` (HTTPS, the laptop's tailnet name) proxies to.
+  vault:
+    address: ":8222"
+    http:
+      middlewares:
+        - sec@file
+    transport:
+      respondingTimeouts:
+        readTimeout: 0s
+        writeTimeout: 0s
+        idleTimeout: 600s
+  ping:
+    address: "127.0.0.1:8082"
+ping:
+  entryPoint: ping
+providers:
+  file:
+    filename: /etc/traefik/dynamic.yml

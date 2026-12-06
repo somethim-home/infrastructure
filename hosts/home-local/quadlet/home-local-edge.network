@@ -1,0 +1,4 @@
+# The laptop's entry network: home-local-traefik and the apps it routes to. Internal. Same as hosts/home's edge.network.
+[Network]
+NetworkName=home-local-edge
+Internal=true

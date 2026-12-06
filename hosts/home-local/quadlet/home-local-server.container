@@ -1,7 +1,7 @@
 # LOCAL TEST COPY of hosts/home/quadlet/home-server.container (RUNBOOK.md, "Testing on the laptop").
 # Differs from the server only where it must: the image is built locally, no GPU (software
-# transcode), the media folders are the laptop's ~/Media, published on 127.0.0.1:18080 (8080 is
-# taken), local names, no auto-update, not started at login (no [Install]).
+# transcode), the media folders are the laptop's ~/Media, local names, no auto-update, not started at login (no
+# [Install]). Publishes no port: home-local-traefik serves it on 127.0.0.1:18080 (8080 is taken).
 [Unit]
 Description=Home server (laptop test)
 Wants=home-local-postgres.service home-local-valkey.service
@@ -12,9 +12,9 @@ ContainerName=home-local-server
 # Built from the medley repo by scripts/deploy-home.sh --local (podman build, through the heavy lock).
 Image=localhost/home-server:dev
 Pull=never
+Network=home-local-edge.network
 Network=home-local-web.network
 Network=home-local-backend.network
-PublishPort=127.0.0.1:18080:8080
 
 UserNS=keep-id:uid=65532,gid=65532
 User=65532:65532

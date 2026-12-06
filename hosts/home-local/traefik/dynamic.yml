@@ -1,0 +1,29 @@
+# LOCAL TEST COPY of hosts/home/traefik/dynamic.yml: the routes of home-local-traefik. Each entry point leads to one
+# app, whatever the host name (localhost, 127.0.0.1, or the tailnet name through `tailscale serve`).
+http:
+  routers:
+    home:
+      rule: "PathPrefix(`/`)"
+      entryPoints: [home]
+      service: home-local-server
+    vault:
+      rule: "PathPrefix(`/`)"
+      entryPoints: [vault]
+      service: home-local-vaultwarden
+  middlewares:
+    # As on the server, without HSTS (plain HTTP on the loopback).
+    sec:
+      headers:
+        contentTypeNosniff: true
+        customResponseHeaders:
+          Server: ""
+          X-Powered-By: ""
+  services:
+    home-local-server:
+      loadBalancer:
+        servers:
+          - url: "http://home-local-server:{{ splitList ":" (env "HOME_SERVER_ADDR") | last }}"
+    home-local-vaultwarden:
+      loadBalancer:
+        servers:
+          - url: "http://home-local-vaultwarden:80"
