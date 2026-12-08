@@ -16,7 +16,7 @@ Read by both `provision.yml` and `release.yml`. No secrets.
 
 | Key | Example | Meaning |
 | --- | --- | --- |
-| `server_name` | `infra-host` | The server's tailnet hostname; provisioning names the node after it. Also `SERVER_SSH_HOST` below and the `inventory/hosts` entry |
+| `server_name` | `home` | The server's tailnet hostname; provisioning names the node after it. Also `SERVER_SSH_HOST` below and the `inventory/hosts` entry |
 | `tailscale_server_tag`, `tailscale_ci_tag` | `tag:infra-server`, `tag:infra-ci` | Tailscale ACL tags of the server and of the ephemeral CI node |
 | `ubuntu_release`, `docker_engine_major` | `resolute`, `29` | Confirmed on the host before provisioning; a mismatch refuses to run |
 | `reboot_time`, `backup_time` | `"04:00"`, `"02:30"` | UTC; unattended-upgrades reboot and the nightly backup |
@@ -26,7 +26,7 @@ Read by both `provision.yml` and `release.yml`. No secrets.
 | `quiet_hours_*`, `quiet_gpu_power_limit_w`, `quiet_cpu_max_percent` | `true`, `"23:00"`, `"08:00"`, `Europe/London`, `130`, `70` | Quiet hours ([host.md](host.md#quiet-hours)) |
 | `swap_size` | `2G` | Swap file size |
 | `lan_interface` | `enp8s0` | The wired NIC (`ip -br link`) that Wake-on-LAN is set on |
-| `infra_hosts` | `{home: {server_name: infra-host, stacks: [ai, media, home]}, hetzner: {server_name: infra-hetzner, stacks: [database, portfolio]}}` | The two hosts: tailnet names and the stacks each bundle holds |
+| `infra_hosts` | `{home: {server_name: home, stacks: [ai, media, home]}, hetzner: {server_name: infra-hetzner, stacks: [database, portfolio]}}` | The two hosts: tailnet names and the stacks each bundle holds |
 | `public_ports` | `[]` on home, `[80, 443]` on hetzner | Docker-published ports the public interface may reach (hetzner: from Cloudflare only) |
 | `cloudflare_ips_pinned` | Cloudflare's ranges | The fallback when provisioning cannot fetch them |
 | `apex_domain`, `www_domain`, `preview_domain` | `example.com`, `www.example.com`, `""` | The public site on the hetzner host, and an optional second name for checking it before a switch |
@@ -47,8 +47,8 @@ reached by its tailnet name; only the very first run (before the host joins the 
 
 ```ini
 [server]
-infra-host ansible_host=infra-host
-# first run only: infra-host ansible_host=192.168.1.50
+home ansible_host=home
+# first run only: home ansible_host=192.168.1.50
 ```
 
 ## The GitHub `production` Environment
@@ -58,7 +58,7 @@ format and where each value lands on the host). Secrets never appear in the repo
 
 | Variable | Example | Meaning |
 | --- | --- | --- |
-| `SERVER_SSH_HOST` | `infra-host` | The server's tailnet name; the only address the workflow SSHes to |
+| `SERVER_SSH_HOST` | `home` | The server's tailnet name; the only address the workflow SSHes to |
 | `SERVER_USER` | `deploy` | *(optional)* The forced-command account |
 | `TS_OAUTH_CLIENT_ID` | `k123…` | Tailscale OAuth client for the ephemeral CI node |
 | `GHCR_USERNAME` | `example` | Account of `GHCR_TOKEN` |

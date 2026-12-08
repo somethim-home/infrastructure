@@ -134,12 +134,12 @@ jobs:
       - name: Pin the server's host key
         env:
           SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
-          # home: SERVER_SSH_HOST (infra-host); hetzner: HETZNER_SSH_HOST (infra-hetzner).
+          # home: SERVER_SSH_HOST (home); hetzner: HETZNER_SSH_HOST (infra-hetzner).
           SERVER_SSH_HOST: ${{ inputs.host == 'hetzner' && vars.HETZNER_SSH_HOST || vars.SERVER_SSH_HOST }}
         run: |
           set -euo pipefail
           if [ -z "$SERVER_SSH_HOST" ]; then
-            echo "::error::The host's tailnet name is not set: the HETZNER_SSH_HOST variable (infra-hetzner) for hetzner, SERVER_SSH_HOST (infra-host) for home (RUNBOOK.md, \"What you need\")."
+            echo "::error::The host's tailnet name is not set: the HETZNER_SSH_HOST variable (infra-hetzner) for hetzner, SERVER_SSH_HOST (home) for home (RUNBOOK.md, \"What you need\")."
             exit 1
           fi
           if [ -z "$SSH_KNOWN_HOSTS" ]; then

@@ -4,10 +4,10 @@
 # infra_hosts). The first run, before the host has joined the tailnet, sets
 # ansible_host to its LAN address (home) or public address (hetzner) instead
 # (RUNBOOK.md, "First provision over the LAN" and "Hetzner host"):
-#   infra-host ansible_host=192.168.1.50
+#   home ansible_host=192.168.1.50
 #   infra-hetzner ansible_host=203.0.113.10
 [home]
-infra-host ansible_host=infra-host
+home ansible_host=home
 
 [hetzner]
 infra-hetzner ansible_host=infra-hetzner

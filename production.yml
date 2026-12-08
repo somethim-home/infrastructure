@@ -9,7 +9,7 @@
 # provisioning.
 infra_hosts:
   home:
-    server_name: infra-host
+    server_name: home
     stacks: [ai, media, home]
   hetzner:
     server_name: infra-hetzner
@@ -123,11 +123,11 @@ preview_domain: ""
 # certificate for it alone (no wildcard), which home-tls serves on the
 # Tailscale address. DNS: an unproxied A record to the server's Tailscale
 # address (RUNBOOK.md, "The links page"). The file manager, the status
-# dashboard and S3 have no https name: http://infra-host:<port> over the
+# dashboard and S3 have no https name: http://home:<port> over the
 # tailnet. acme_email is the contact Let's Encrypt has for the certificate.
 home_domain: home.arbikullakshi.com
 acme_email: contact@arbikullakshi.com
-# The owner's login on the Beszel status dashboard (http://infra-host:8090);
+# The owner's login on the Beszel status dashboard (http://home:8090);
 # its password is the BESZEL_PASSWORD secret.
 status_owner_email: contact@arbikullakshi.com
 

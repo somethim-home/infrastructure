@@ -19,7 +19,7 @@
 name: media
 
 services:
-  # The plain-http page at http://infra-host/: it links Home
+  # The plain-http page at http://home/: it links Home
   # (https://home.<domain>, home-server in stack/home) and the tailnet-only
   # services at their ports. busybox httpd serves it from tmpfs; it is
   # HOME_HTML below (no host file, no bind mount). Port 80 needs no capability: Docker lets any user bind low
@@ -194,7 +194,7 @@ services:
     labels:
       - autoheal=true
 
-  # Beszel, the status dashboard (http://infra-host:8090, over the tailnet): CPU, memory, disks,
+  # Beszel, the status dashboard (http://home:8090, over the tailnet): CPU, memory, disks,
   # temperatures, the GPU and every container's usage, with history. The hub
   # stores its data in beszel-data. On its first start it creates the owner's
   # login from BESZEL_HUB_USER_EMAIL (.env) and _PASSWORD (beszel.env), so
@@ -319,7 +319,7 @@ services:
       KEY_FILE: /var/lib/beszel-agent/hub.pub
       DATA_DIR: /var/lib/beszel-agent
       DISABLE_SSH: "true"
-      SYSTEM_NAME: infra-host
+      SYSTEM_NAME: home
       DOCKER_HOST: tcp://beszel-socket-proxy:2375
       DOCKER_IMAGE_CHECK: "false"
       NVIDIA_DRIVER_CAPABILITIES: utility
@@ -404,7 +404,7 @@ services:
     networks:
       - media
 
-  # Garage, S3-compatible storage (http://infra-host:3900 over the tailnet, region garage,
+  # Garage, S3-compatible storage (http://home:3900 over the tailnet, region garage,
   # path-style). Objects live on the media disk (/srv/media/s3, the media
   # account's, 0700); the metadata (SQLite) on the SSD in garage-meta. The
   # admin API (3903) and RPC (3901) stay on the media network.
@@ -538,7 +538,7 @@ services:
     networks:
       - media
 
-  # SFTPGo, the file manager for the files bucket (http://infra-host:8091/web/client, over the tailnet):
+  # SFTPGo, the file manager for the files bucket (http://home:8091/web/client, over the tailnet):
   # a web client to upload (drag and drop), make folders, rename, move,
   # delete, preview, download and share files, and WebDAV for mounting it as
   # a drive, served at https://<home domain>/dav through home-tls

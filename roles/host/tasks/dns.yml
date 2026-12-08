@@ -177,6 +177,6 @@
     msg: >-
       The host now asks {{ dns_over_tls_servers | join(', ') if dns_over_tls_enabled | bool else "the LAN's resolver" }}
       {{ 'over TLS' if dns_over_tls_enabled | bool else '' }}; the LAN interface's own DNS setting ({{ lan_interface }})
-      changes at the next boot. Reboot when it suits you (ssh -t admin@infra-host sudo reboot), then provision with
+      changes at the next boot. Reboot when it suits you (ssh -t admin@home sudo reboot), then provision with
       --tags host to verify.
   when: dns_lan_dropin is changed or dns_lan_dropin_removed is changed

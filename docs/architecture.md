@@ -167,17 +167,17 @@ Two audiences, two ways in, and nothing else:
 | --- | --- | --- | --- |
 | portfolio (`arbikullakshi.com`, `www.`) | anyone | Cloudflare → the hetzner host's Traefik (443, Cloudflare's client certificate) | the public hostnames |
 | the portfolio's media | anyone | Cloudflare R2's custom domain | `media.arbikullakshi.com` |
-| SSH | the owner (`admin`), the Deploy workflow (`deploy`) | Tailscale, tcp 22 | `infra-host`, `infra-hetzner` |
-| Home (`stack/home`, `home-server`, behind `home-tls`) | the owner (the grant below; family members need one of their own) | Tailscale, tcp 443 (`http://infra-host/` on 80 sends the browser there) | `https://home.arbikullakshi.com/` |
-| Beszel, the status dashboard (`stack/media`) | the owner | Tailscale, tcp 8090 | `http://infra-host:8090` |
-| Garage, S3 storage (`stack/media`) | the owner | Tailscale, tcp 3900 | `http://infra-host:3900` (S3, path-style, region `garage`) |
-| SFTPGo, the file manager on Garage's `files` bucket (`stack/media`) | the owner | Tailscale, tcp 8091 (WebDAV: tcp 443 through `home-tls`) | `http://infra-host:8091/web/client`, WebDAV at `https://home.arbikullakshi.com/dav` |
+| SSH | the owner (`admin`), the Deploy workflow (`deploy`) | Tailscale, tcp 22 | `home`, `infra-hetzner` |
+| Home (`stack/home`, `home-server`, behind `home-tls`) | the owner (the grant below; family members need one of their own) | Tailscale, tcp 443 (`http://home/` on 80 sends the browser there) | `https://home.arbikullakshi.com/` |
+| Beszel, the status dashboard (`stack/media`) | the owner | Tailscale, tcp 8090 | `http://home:8090` |
+| Garage, S3 storage (`stack/media`) | the owner | Tailscale, tcp 3900 | `http://home:3900` (S3, path-style, region `garage`) |
+| SFTPGo, the file manager on Garage's `files` bucket (`stack/media`) | the owner | Tailscale, tcp 8091 (WebDAV: tcp 443 through `home-tls`) | `http://home:8091/web/client`, WebDAV at `https://home.arbikullakshi.com/dav` |
 | llama-server (home), PostgreSQL (hetzner) | containers only | Docker networks (`home-llm`, `data`) | none on the host |
 
 Home has the only https name, `home.arbikullakshi.com`, on a Let's Encrypt certificate for
 that name alone that `home-tls` serves on the Tailscale address; a DNS-only record points it
 there. The other services have no name (the `*.home` record was deleted in plan 023): they
-answer at `http://infra-host:<port>`.
+answer at `http://home:<port>`.
 
 A tailnet-only service publishes its port on the host's **Tailscale IPv4 alone**
 (`"${TAILSCALE_IP}:<port>:<port>"`, the address provisioning reads with `tailscale ip -4` into
@@ -225,7 +225,7 @@ console), and the Deploy workflow connects with `StrictHostKeyChecking=yes` agai
 `SSH_KNOWN_HOSTS` secret. A reinstalled server gets a new key, and both must be updated on
 purpose ([RUNBOOK.md](../RUNBOOK.md#5-first-provision-over-the-lan)).
 
-The inventory names two hosts, each in a group of its own (`[home]` `infra-host`, `[hetzner]`
+The inventory names two hosts, each in a group of its own (`[home]` `home`, `[hetzner]`
 `infra-hetzner`), by their tailnet names; `inventory/hosts` is gitignored and
 `inventory/hosts.example` is the committed template. Only a bootstrap run points one at its LAN
 or public address. No address is committed, and the workflow only ever uses the

@@ -5,7 +5,7 @@ ssh_permit_root_login: "no"
 admin_user: admin
 deploy_user: deploy
 # The only inbound rules, all on the tailnet: SSH, and the tailnet-only ports
-# (roles/host/defaults/main.yml, tailnet_ports: the http://infra-host/ redirect
+# (roles/host/defaults/main.yml, tailnet_ports: the http://home/ redirect
 # on 80 and home-tls on 443, the https front of Home and every service, the Beszel status dashboard on 8090, Garage's S3 API
 # on 3900 and the SFTPGo file manager on 8091). LAN 22 is added or
 # removed separately in firewall.yml (ssh_outside_tailnet). The hetzner host

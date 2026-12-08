@@ -222,7 +222,7 @@ grep -qx 'LLAMA_MODELS=qwen3-8b:Qwen3-8B-Q5_K_M.gguf gemma-3-12b:gemma-3-12b-it-
   { cat "$work/good/ai/.env"; echo "FAIL ai/.env does not list production.yml's home_ai_models for llama-server"; exit 1; }
 grep -qx 'MEDIA_GID=2000' "$work/good/home/.env" || { cat "$work/good/home/.env"; echo "FAIL home/.env does not name the media group home-server joins"; exit 1; }
 grep -q '^HOST_' "$work/good/media/.env" && { cat "$work/good/media/.env"; echo "FAIL media/.env names an https name besides Home's"; exit 1; }
-grep -qx 'SERVER_NAME=infra-host' "$work/good/media/.env" || { cat "$work/good/media/.env"; echo "FAIL media/.env does not name the server for the tailnet addresses"; exit 1; }
+grep -qx 'SERVER_NAME=home' "$work/good/media/.env" || { cat "$work/good/media/.env"; echo "FAIL media/.env does not name the server for the tailnet addresses"; exit 1; }
 for want in HOME_OWNER_EMAIL=owner@example.com HOME_PUBLIC_ORIGIN=https://home.arbikullakshi.com HOME_SECRET_KEY_FILE=/run/keys/secret_key \
   HOME_DATA_KEY_FILE=/run/keys/data_key HOME_SMTP_PASSWORD_FILE=/run/keys/smtp_password HOME_FILES_ROOT=/files HOME_FILES_CAPACITY=600G HOME_BESZEL_URL= \
   HOME_POWER_DIR=/run/power HOME_POWER_KEY_FILE=/run/keys/power_key HOME_MEDIA_FILMS=/data/media/films HOME_MEDIA_SERIES=/data/media/series \

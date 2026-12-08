@@ -155,9 +155,9 @@ page cache, which the kernel reclaims). `docker stats` shows what each uses.
 The Beszel status dashboard, Garage (S3 storage) with SFTPGo as its file manager, for the owner
 alone, and `home-tls` in front of Home ([home](#home)). Home has the only https name,
 `https://home.arbikullakshi.com/`; the others are reached over the tailnet at the server's name
-and their own port (`http://infra-host:8091/web/client`, `http://infra-host:8090`,
-`http://infra-host:3900`), since the `*.home` record was deleted (plan 023). `home`, the old
-links page, is now only `http://infra-host/`, which sends the browser on to Home and links the
+and their own port (`http://home:8091/web/client`, `http://home:8090`,
+`http://home:3900`), since the `*.home` record was deleted (plan 023). `home`, the old
+links page, is now only `http://home/`, which sends the browser on to Home and links the
 three ports. Like `ai`, nothing here is
 public: no `edge`, no label for an edge Traefik, nothing through Cloudflare. A laptop or phone on
 Tailscale talks to the server directly (or through a relay when it must), WireGuard-encrypted.
@@ -181,7 +181,7 @@ page. After it is healthy, `beszel-pair` (curl) signs in as the owner, makes
 `BESZEL_AGENT_TOKEN` the owner's permanent *universal token* and writes the hub's ed25519 public
 key into the agent's volume; the agent starts only after that (`service_completed_successfully`),
 dials `http://beszel:8090` with the token, checks the hub with the key (`KEY_FILE`) and is added
-as the system `infra-host` on its first connection, then recognised by its fingerprint. The agent
+as the system `home` on its first connection, then recognised by its fingerprint. The agent
 uses the `beszel-agent-nvidia` image and the GPU reservation for NVML (the GPU's use, memory and
 power), reads CPU, memory and temperatures from the host's `/proc` and `/sys`, the SSD from its
 own root, and the media and backup disks through two bind mounts that show it nothing (an empty
@@ -207,7 +207,7 @@ the SSD (Garage recommends fast storage for it). Garage's own community web UI i
 release in a year, and it would need the full admin token); `sftpgo` is the interface.
 
 **`sftpgo`** (SFTPGo 2.7, the `-alpine` image) is the file manager on the `files` bucket: its
-web client (`http://infra-host:8091/web/client`, the Files tile) uploads by drag and drop, makes
+web client (`http://home:8091/web/client`, the Files tile) uploads by drag and drop, makes
 folders, renames, moves, deletes, previews, downloads and makes share links, and its WebDAV
 server (8092, on the `media` network only) is published at `https://home.arbikullakshi.com/dav`
 by `home-tls`, with the real certificate, so a laptop or phone mounts the bucket as a drive. Its

@@ -19,7 +19,7 @@ Everything below is provisioning: `roles/common`, `roles/tailscale`, `roles/dock
 
 ## SSH: Tailscale only
 
-SSH is reachable only over the tailnet. The server joins it as `infra-host` with the tag
+SSH is reachable only over the tailnet. The server joins it as `home` with the tag
 `tag:infra-server`; the Tailscale policy lets only tailnet admins and the CI tag
 `tag:infra-ci` reach it, on tcp 22 only ([RUNBOOK.md](../RUNBOOK.md#4-tailscale)). OpenSSH with
 keys stays the login: Tailscale SSH, Tailscale DNS and accepted routes are off

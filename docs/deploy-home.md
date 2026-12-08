@@ -28,7 +28,7 @@ says what goes with them).
 
 Every step is an **Owner action**. Commands run on your laptop, on the tailnet, in a checkout of
 `master` with `gh` logged in to `somethim-home/infrastructure` and `op` signed in to 1Password,
-unless a step says "on the server" (`ssh -t admin@infra-host`) or "at the console". No command
+unless a step says "on the server" (`ssh -t admin@home`) or "at the console". No command
 prints a secret.
 
 What each piece is and why: [RUNBOOK.md](../RUNBOOK.md) (the server, in the order it was first
@@ -53,7 +53,7 @@ Make this choice before [step 5](#5-the-secrets), because it decides which keys 
 | 0 | [Before you wipe](#0-before-you-wipe) | old server, GitHub | a complete backup from today, this guide on `master` |
 | 1 | [Install Ubuntu](#1-install-ubuntu) | at the server | Ubuntu 26.04 boots from the SSD, the new host key's fingerprint written down |
 | 2 | [BIOS](#2-bios) | at the server | AC BACK on, ErP off, Wake on LAN on, the SSD first |
-| 3 | [First provisioning](#3-first-provisioning) | laptop, on the LAN | the run ends `failed=0`, the server is `infra-host` on the tailnet |
+| 3 | [First provisioning](#3-first-provisioning) | laptop, on the LAN | the run ends `failed=0`, the server is `home` on the tailnet |
 | 4 | [Tailscale, and the second provisioning](#4-tailscale-and-the-second-provisioning) | laptop | over the tailnet only; after the reboot: GPU, encrypted DNS, disks, Wake-on-LAN verified |
 | 5 | [The secrets](#5-the-secrets) | laptop (`op`, `gh`) | `SSH_KNOWN_HOSTS` and `HOME_POWER_KEY` from the new host, the fresh ones set |
 | 6 | [The AI models](#6-the-ai-models) | on the server | three GGUF files in `llama-models`, checksums match |
@@ -75,15 +75,15 @@ Make this choice before [step 5](#5-the-secrets), because it decides which keys 
    server, it stops each app only while its own data is copied:
 
    ```bash
-   ssh -t admin@infra-host sudo systemctl start infra-backup.service
-   ssh admin@infra-host journalctl -u infra-backup.service --since -1h | tail -n 3   # ends "backup OK"
-   ssh -t admin@infra-host sudo ls -l /srv/backup/snapshots/                          # latest -> today's date
+   ssh -t admin@home sudo systemctl start infra-backup.service
+   ssh admin@home journalctl -u infra-backup.service --since -1h | tail -n 3   # ends "backup OK"
+   ssh -t admin@home sudo ls -l /srv/backup/snapshots/                          # latest -> today's date
    ```
 
 3. **The disks' UUIDs still match `production.yml`** (`media_disk_uuid`, `backup_disk_uuid`):
 
    ```bash
-   ssh admin@infra-host findmnt -n -o SOURCE,UUID /srv/media /srv/backup
+   ssh admin@home findmnt -n -o SOURCE,UUID /srv/media /srv/backup
    grep -E '^(media|backup)_disk_uuid' production.yml
    ```
 
@@ -91,7 +91,7 @@ Make this choice before [step 5](#5-the-secrets), because it decides which keys 
    Server" vault: `HOME_DATA_KEY`, `HOME_SECRET_KEY`). A GitHub secret cannot be read back, so
    1Password is the only copy you can ever restore from.
 
-Then shut the old server down (`ssh -t admin@infra-host sudo poweroff`). The public site, on the
+Then shut the old server down (`ssh -t admin@home sudo poweroff`). The public site, on the
 hetzner host, is not affected.
 
 ## 1. Install Ubuntu
@@ -107,9 +107,9 @@ choices, confirm the host's facts), with these differences for a reinstall:
   else. The 1 TB internal HDD is listed too: **do not select it, and do not format it**; it holds
   the films and series, which are not in any backup. If in doubt, open the case and unplug its
   SATA cable for the install.
-- **Profile**: as before, server name `infra-host`, username `setup`.
+- **Profile**: as before, server name `home`, username `setup`.
 - **The new host key**: a reinstall makes a new one. At the console, after the first boot,
-  `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` prints `256 SHA256:… root@infra-host
+  `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` prints `256 SHA256:… root@home
   (ED25519)`: **write the `SHA256:` fingerprint down**. It is the out-of-band check for every
   later step that trusts the host key, `SSH_KNOWN_HOSTS` included.
 - The router's fixed DHCP lease (RUNBOOK step 4) is still there for the same network card, so
@@ -119,7 +119,7 @@ Then plug the backup disk in again (and the HDD's cable, if you unplugged it), a
 laptop forget the old host keys, so nothing trusts the wiped server's key:
 
 ```bash
-ssh-keygen -R infra-host; ssh-keygen -R 192.168.1.50
+ssh-keygen -R home; ssh-keygen -R 192.168.1.50
 ```
 
 ## 2. BIOS
@@ -141,8 +141,8 @@ button works.
 On the laptop, on the home LAN. First, two things in the **Tailscale admin console**
 (<https://login.tailscale.com/admin>), because this run joins the server to the tailnet:
 
-1. **Machines**: remove the old `infra-host` (it is the wiped server). Otherwise the new one
-   joins as `infra-host-1` and provisioning stops: it requires the name `infra-host`.
+1. **Machines**: remove the old `home` (it is the wiped server). Otherwise the new one
+   joins as `home-1` and provisioning stops: it requires the name `home`.
 2. **Settings → Keys → Generate auth key**: one-off, pre-approved, not ephemeral, tag
    `tag:infra-server`, expiry 1 day, as in [RUNBOOK.md, 4. Tailscale](../RUNBOOK.md#4-tailscale)
    step 2. The policy (its grants) and the OAuth client of steps 1 and 3 there are unchanged:
@@ -154,7 +154,7 @@ steps 2 to 5, with these notes:
 - **Step 1 (the CI deploy key) is skipped**: the key stays. `roles/common/files/deploy_key.pub`
   is the public half of `SSH_PRIVATE_KEY`, and provisioning installs it for `deploy` again.
 - Step 2 compares `ssh-keyscan`'s fingerprint with the one you wrote down in [step 1](#1-install-ubuntu).
-- The run asks for the auth key at `Tailscale auth key for infra-host`.
+- The run asks for the auth key at `Tailscale auth key for home`.
 - **The disks**: `production.yml` already names both by UUID, so this run mounts them at
   `/srv/media` and `/srv/backup`, keeps what is on them and only creates what is missing. Do
   **not** follow [RUNBOOK.md, Disks](../RUNBOOK.md#disks): its `wipefs` and `mkfs` erase them. A
@@ -164,10 +164,10 @@ steps 2 to 5, with these notes:
 
 ## 4. Tailscale, and the second provisioning
 
-1. **The server on the tailnet**: in the admin console it is `infra-host`, tag
+1. **The server on the tailnet**: in the admin console it is `home`, tag
    `tag:infra-server`, key expiry disabled. From the laptop, [RUNBOOK.md, 5](../RUNBOOK.md#5-first-provision-over-the-lan)
    step 6: record the host key under the tailnet name (compare the fingerprint again), and
-   `ssh admin@infra-host true` works without a prompt. Keep `/tmp/kh` for [step 5](#5-the-secrets).
+   `ssh admin@home true` works without a prompt. Keep `/tmp/kh` for [step 5](#5-the-secrets).
 2. **Second provisioning, over the tailnet**: [RUNBOOK.md, 8](../RUNBOOK.md#8-second-provision-over-the-tailnet).
    It closes SSH on the LAN and removes `setup`. This run also installs the NVIDIA driver (`gpu`)
    and ends with "The NVIDIA driver was installed … Reboot when it suits you".
@@ -175,19 +175,19 @@ steps 2 to 5, with these notes:
    interface's DNS setting (encrypted DNS; the ISP's resolver is dropped at boot, never mid-run):
 
    ```bash
-   ssh -t admin@infra-host sudo reboot
+   ssh -t admin@home sudo reboot
    # about a minute later:
    ansible-playbook -e infra_host=home -u admin --ask-become-pass provision.yml --tags gpu,host
-   ssh admin@infra-host nvidia-smi                                    # the RTX 2060, 12288MiB, driver 580.x
-   ssh admin@infra-host resolvectl dnsovertls                         # Global: yes
-   ssh admin@infra-host resolvectl dns                                # Global: 1.1.1.1#cloudflare-dns.com …; the enp8s0 line has no server
-   ssh -t admin@infra-host sudo ethtool enp8s0 | grep Wake-on         # Supports Wake-on: pumbg / Wake-on: g
-   ssh admin@infra-host findmnt /srv/media /srv/backup                # both ext4, by UUID
-   ssh admin@infra-host ls -l /srv/media                              # the old folders, owned as before (s3, home-files, movies, shows, …)
-   ssh -t admin@infra-host sudo docker network inspect home-llm --format '{{.Internal}}'   # true
-   ssh admin@infra-host systemctl is-active home-power.path           # active
-   ssh admin@infra-host systemctl list-timers infra-backup.timer      # next run tonight, 02:30 UTC
-   tailscale ping infra-host && ssh admin@infra-host true             # MagicDNS on the laptop still finds infra-host
+   ssh admin@home nvidia-smi                                    # the RTX 2060, 12288MiB, driver 580.x
+   ssh admin@home resolvectl dnsovertls                         # Global: yes
+   ssh admin@home resolvectl dns                                # Global: 1.1.1.1#cloudflare-dns.com …; the enp8s0 line has no server
+   ssh -t admin@home sudo ethtool enp8s0 | grep Wake-on         # Supports Wake-on: pumbg / Wake-on: g
+   ssh admin@home findmnt /srv/media /srv/backup                # both ext4, by UUID
+   ssh admin@home ls -l /srv/media                              # the old folders, owned as before (s3, home-files, movies, shows, …)
+   ssh -t admin@home sudo docker network inspect home-llm --format '{{.Internal}}'   # true
+   ssh admin@home systemctl is-active home-power.path           # active
+   ssh admin@home systemctl list-timers infra-backup.timer      # next run tonight, 02:30 UTC
+   tailscale ping home && ssh admin@home true             # MagicDNS on the laptop still finds home
    ```
 
    The folders on the media disk keep their owners: the accounts are created with the same uids
@@ -224,14 +224,14 @@ set_secret() { op item edit "$item" --vault "Home Server" "$1[password]=$2" >/de
 ```
 
 **`SSH_KNOWN_HOSTS`**, the new host key under the tailnet name the workflow connects to
-(`SERVER_SSH_HOST`, `infra-host`), next to the hetzner host's line, which stays. Read it over the tailnet, and set it **only** if its
+(`SERVER_SSH_HOST`, `home`), next to the hetzner host's line, which stays. Read it over the tailnet, and set it **only** if its
 fingerprint is the one you wrote down at the console in [step 1](#1-install-ubuntu): that
 comparison is what makes the key trustworthy, since `ssh-keyscan` itself trusts whatever answers.
 
 ```bash
-ssh-keyscan -t ed25519 infra-host 2>/dev/null >/tmp/kh    # or the /tmp/kh of step 4
-cat /tmp/kh                                               # one line: infra-host ssh-ed25519 AAAA…
-ssh-keygen -lf /tmp/kh                                    # 256 SHA256:… infra-host (ED25519): must equal the console's
+ssh-keyscan -t ed25519 home 2>/dev/null >/tmp/kh    # or the /tmp/kh of step 4
+cat /tmp/kh                                               # one line: home ssh-ed25519 AAAA…
+ssh-keygen -lf /tmp/kh                                    # 256 SHA256:… home (ED25519): must equal the console's
 ssh-keyscan -t ed25519 infra-hetzner 2>/dev/null >>/tmp/kh   # the hetzner host's line, unchanged (compare its fingerprint too)
 gh secret set SSH_KNOWN_HOSTS --env production -R "$R" </tmp/kh && rm /tmp/kh
 ```
@@ -266,7 +266,7 @@ Home's Admin → Server can restart or shut it down:
 
 ```bash
 read -rsp 'admin sudo password: ' pw; echo
-k="$(printf '%s\n' "$pw" | ssh admin@infra-host 'sudo -S -p "" cat /etc/infra/home-power.key')"; unset pw
+k="$(printf '%s\n' "$pw" | ssh admin@home 'sudo -S -p "" cat /etc/infra/home-power.key')"; unset pw
 [[ "$k" =~ ^[A-Za-z0-9+/]{43}=$ ]] && set_secret HOME_POWER_KEY "$k"; unset k
 ```
 
@@ -281,7 +281,7 @@ gh variable list -R "$R"                    # HOME_OWNER_EMAIL
 ## 6. The AI models
 
 llama-server serves the three GGUF files `production.yml`'s `home_ai_models` names, from the
-`llama-models` volume (about 23 GB on the SSD; check `ssh admin@infra-host df -h /var/lib/docker`
+`llama-models` volume (about 23 GB on the SSD; check `ssh admin@home df -h /var/lib/docker`
 first). The volume is new and empty, and llama-server has no route to the internet, so you
 download them, once. The exact files, sizes and checksums are in [RUNBOOK.md, Home's AI
 models](../RUNBOOK.md#homes-ai-models), which also has the download function.
@@ -297,7 +297,7 @@ models](../RUNBOOK.md#homes-ai-models), which also has the download function.
 3. **Check:**
 
    ```bash
-   ssh -t admin@infra-host 'sudo ls -l "$(sudo docker volume inspect llama-models --format "{{.Mountpoint}}")"'
+   ssh -t admin@home 'sudo ls -l "$(sudo docker volume inspect llama-models --format "{{.Mountpoint}}")"'
    # Qwen3-8B-Q5_K_M.gguf 5851112224, gemma-3-12b-it-q4_0.gguf 8074473920, Qwen3-14B-Q4_K_M.gguf 9001752960; no .part
    ```
 
@@ -338,14 +338,14 @@ If it stops, the line before `FAILED` says why; the common ones:
 | "Missing or invalid deploy secrets" / "`<name>` holds a $, quote, …" | step 5: a value is missing or malformed |
 | "HOME_POWER_KEY is not this host's power key" | step 5, the power key: copy it from the new host again |
 | "HOME_USER is not …; run provisioning" | step 4 was not finished |
-| "not ready after 600s: home-server:unhealthy" or "llama:…" | `ssh -t admin@infra-host sudo docker logs home-server` (or `llama`); [Rollback](#rollback) |
+| "not ready after 600s: home-server:unhealthy" or "llama:…" | `ssh -t admin@home sudo docker logs home-server` (or `llama`); [Rollback](#rollback) |
 | "https://home.arbikullakshi.com/app/ … answered 404, expected 200" | the running Home image has no web app; a newer image fixes it, or roll Home back |
 
 ## 8. Home's first owner setup
 
 On a device on the tailnet, open `https://home.arbikullakshi.com/setup` and press **Email me the
 setup link**. The mail comes from `Home <home@arbikullakshi.com>` to `HOME_OWNER_EMAIL` (check
-spam if it is not there within a minute; `ssh -t admin@infra-host sudo docker logs --since 5m
+spam if it is not there within a minute; `ssh -t admin@home sudo docker logs --since 5m
 home-server` says whether Resend accepted it). The link is valid for **one hour** and works
 **once**; if it expired, ask for a new one on the same page.
 
@@ -361,7 +361,7 @@ owner account comes back with it and replaces this one.
 
 On a device on the tailnet. `H=https://home.arbikullakshi.com`.
 
-1. **Nothing public**: `ssh admin@infra-host sudo docker ps --format '{{.Names}} {{.Ports}}'`
+1. **Nothing public**: `ssh admin@home sudo docker ps --format '{{.Names}} {{.Ports}}'`
    shows ports only on the Tailscale address (`100.x.y.z`), and no `portfolio`, `postgresql`,
    `cloudflared` or `edge-traefik`.
 2. **Health**: `curl -fsS $H/healthz` prints `ok`.
@@ -377,17 +377,17 @@ On a device on the tailnet. `H=https://home.arbikullakshi.com`.
    Open `$H/` in a browser: it lands on `/app/`.
 4. **Files**: in the app, Files → create a space, upload a small file, open it on a second
    device. On the server only ciphertext appears:
-   `ssh -t admin@infra-host sudo ls /srv/media/home-files/spaces`.
+   `ssh -t admin@home sudo ls /srv/media/home-files/spaces`.
 5. **Media scan**: the films and series on the media disk are still there; Admin → Media library
    → **Scan** (or wait: the scan also runs on changes and hourly) finds them again, and reuses the
    `.nfo` files and pictures next to them.
 
    ```bash
-   ssh -t admin@infra-host sudo docker logs --since 5m home-server 2>&1 | grep -i media
+   ssh -t admin@home sudo docker logs --since 5m home-server 2>&1 | grep -i media
    ```
 
    A film shows TMDB's poster and details (the TMDB attribution shows in its details). Play it
-   in the browser; while a transcode runs, `ssh admin@infra-host nvidia-smi` lists the encoder
+   in the browser; while a transcode runs, `ssh admin@home nvidia-smi` lists the encoder
    session (`nvidia-smi --query-gpu=encoder.stats.sessionCount --format=csv`). Probing, pictures
    and transcodes need ffmpeg inside Home's image ([stacks.md](stacks.md#home), "Media"); until
    the image carries it, films still play as they are. New films go in as `admin`:
@@ -399,8 +399,8 @@ On a device on the tailnet. `H=https://home.arbikullakshi.com`.
    answer waits while the model loads (up to a minute), then streams. On the server:
 
    ```bash
-   ssh admin@infra-host nvidia-smi                      # a llama-server process holding about 7 GB
-   ssh -t admin@infra-host sudo docker logs --since 5m llama | tail
+   ssh admin@home nvidia-smi                      # a llama-server process holding about 7 GB
+   ssh -t admin@home sudo docker logs --since 5m llama | tail
    ```
 
    Five idle minutes later the model unloads and `nvidia-smi` shows the memory free again. In
@@ -413,7 +413,7 @@ On a device on the tailnet. `H=https://home.arbikullakshi.com`.
 9. **Power request, junk only** (nothing powers off):
 
    ```bash
-   ssh -t admin@infra-host 'echo junk | sudo tee /run/home-power/request.json >/dev/null; sleep 2; sudo journalctl -t home-power -n 1 --no-pager'
+   ssh -t admin@home 'echo junk | sudo tee /run/home-power/request.json >/dev/null; sleep 2; sudo journalctl -t home-power -n 1 --no-pager'
    # home-power: refused request.json: it is not JSON; removed
    ```
 
@@ -421,21 +421,21 @@ On a device on the tailnet. `H=https://home.arbikullakshi.com`.
    restart from there: type `restart`, the 10-second countdown runs, the server reboots and the
    page reloads when it is back (about 3 minutes). [RUNBOOK.md, Home's power control](../RUNBOOK.md#homes-power-control)
    has the signed test from the shell too.
-10. **The status dashboard and Files**: `http://infra-host:8090` (sign in with
-    `status_owner_email` and the new `BESZEL_PASSWORD`; `infra-host` appears with the GPU and the
-    three disks) and `http://infra-host:8091/web/client` (the new `FILES_PASSWORD`).
-11. **Encrypted DNS**: `ssh admin@infra-host resolvectl query www.themoviedb.org` answers, and
-    `ssh admin@infra-host resolvectl statistics | grep -i transaction` counts up.
+10. **The status dashboard and Files**: `http://home:8090` (sign in with
+    `status_owner_email` and the new `BESZEL_PASSWORD`; `home` appears with the GPU and the
+    three disks) and `http://home:8091/web/client` (the new `FILES_PASSWORD`).
+11. **Encrypted DNS**: `ssh admin@home resolvectl query www.themoviedb.org` answers, and
+    `ssh admin@home resolvectl statistics | grep -i transaction` counts up.
 12. **Tonight's backup** (or now, which stops `home-server` for the copy):
-    `ssh -t admin@infra-host sudo systemctl start infra-backup.service`, then
-    `ssh admin@infra-host journalctl -u infra-backup.service --since -1h | tail` ends `backup OK`.
+    `ssh -t admin@home sudo systemctl start infra-backup.service`, then
+    `ssh admin@home journalctl -u infra-backup.service --since -1h | tail` ends `backup OK`.
     It writes a new snapshot next to the old server's on the same disk
     ([operations.md](operations.md#backups)).
 
 ## 10. Restore from the old server's backups
 
 Only what you chose at the top; skip this step for a truly clean slate. Everything here runs on
-the server (`ssh -t admin@infra-host`), after the release (so every volume exists), from **one**
+the server (`ssh -t admin@home`), after the release (so every volume exists), from **one**
 snapshot: the one [step 0](#0-before-you-wipe) made, the newest from before the wipe.
 
 **Where the old data is.** The backup disk (`/srv/backup`, root only) has kept every snapshot
@@ -507,7 +507,7 @@ reinstall does not touch it ([RUNBOOK.md, The down page](../RUNBOOK.md#the-down-
 2. **Old values in 1Password**: the fields `set_secret` overwrote are replaced already; the old
    Home keys you copied aside in step 5 stay until the old snapshots are gone (step 10's last
    paragraph), then delete that item.
-3. **Tailscale**: the old `infra-host` node was removed in step 3; revoke any unused auth key
+3. **Tailscale**: the old `home` node was removed in step 3; revoke any unused auth key
    (Settings → Keys).
 4. **Ollama**: nothing to do. It was removed from this repository, and a reinstalled server never
    had its `ollama-models` volume or its `ai` and `llm` networks ([RUNBOOK.md, Removing Ollama's
@@ -519,7 +519,7 @@ reinstall does not touch it ([RUNBOOK.md, The down page](../RUNBOOK.md#the-down-
 | --- | --- |
 | **A bad Home image** (it does not start, a feature is broken) | Deploy → `rollback`, `home: previous`, `dry_run: true` first, then without it ([RUNBOOK.md](../RUNBOOK.md#releases-status-rollback-resume)). Auto-updates pause for Home until `resume`. Home migrates its databases at start, so an image older than a migration may refuse them: then restore `home-data` from the night before the update ([RUNBOOK.md](../RUNBOOK.md#restoring-from-the-backup-disk), "All of Home") |
 | **A restore that went wrong** (step 10) | do it again from the same snapshot: each recipe replaces what is there (`--delete`, `DROP DATABASE`) |
-| **AI only** | `ssh -t admin@infra-host sudo docker stop llama`: Home shows the models offline, everything else works, until the next release or reboot starts it again. For good: empty `home_ai_models` is refused, so revert the AI part on `master` |
+| **AI only** | `ssh -t admin@home sudo docker stop llama`: Home shows the models offline, everything else works, until the next release or reboot starts it again. For good: empty `home_ai_models` is refused, so revert the AI part on `master` |
 | **Media only** | Admin → Media library to hide titles; for good, revert the mounts in `stack/home/docker-compose.yml` (and `HOME_MEDIA_*`), release. Nothing deletes the films; Home's `.nfo` files and pictures stay next to them |
 | **TMDB** | delete `HOME_TMDB_READ_TOKEN`, release: Wikidata only, no pictures |
 | **Power control** | delete `HOME_POWER_KEY`, release: Home offers none |

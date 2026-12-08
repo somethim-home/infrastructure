@@ -3,7 +3,7 @@
 The procedures — first setup of the home server and of the hetzner host, releases, rollback,
 rotating a secret, a lockout, re-pinning an image — are in [RUNBOOK.md](../RUNBOOK.md). This page keeps the short recipes
 that are not part of a procedure. Every command runs as `admin` over the tailnet, on the host it
-names (`ssh admin@infra-host` for Home, `ssh admin@infra-hetzner` for the portfolio and its
+names (`ssh admin@home` for Home, `ssh admin@infra-hetzner` for the portfolio and its
 database).
 
 | Situation | Where |
@@ -121,9 +121,9 @@ or device backup of any kind: the files bucket and Home Files hold only what is 
   priority. Read it with:
 
   ```bash
-  ssh admin@infra-host journalctl -u infra-backup.service --since yesterday
-  ssh admin@infra-host journalctl -p err -t infra-backup
-  ssh admin@infra-host sudo systemctl start infra-backup.service     # a run now
+  ssh admin@home journalctl -u infra-backup.service --since yesterday
+  ssh admin@home journalctl -p err -t infra-backup
+  ssh admin@home sudo systemctl start infra-backup.service     # a run now
   ```
 
 Restoring is in [RUNBOOK.md](../RUNBOOK.md#restoring-from-the-backup-disk).
@@ -133,7 +133,7 @@ fire or a burglary. For that, copy the newest snapshot's dumps and app volumes o
 and then (they are small), for example to the laptop over the tailnet:
 
 ```bash
-ssh admin@infra-host sudo tar -C /srv/backup/snapshots/latest/ -czf - volumes > infra-backup-$(date +%F).tgz
+ssh admin@home sudo tar -C /srv/backup/snapshots/latest/ -czf - volumes > infra-backup-$(date +%F).tgz
 ```
 
 ## A major PostgreSQL upgrade

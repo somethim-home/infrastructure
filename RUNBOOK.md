@@ -2,7 +2,7 @@
 
 The owner's steps for the two production hosts (plan 023, 2026-10-28):
 
-- **home** (`infra-host`): a dedicated PC at home, on the home LAN behind a consumer router.
+- **home** (tailnet name `home`): a dedicated PC at home, on the home LAN behind a consumer router.
   It runs only Home and what Home needs (`ai`, `media`, `home`), over the tailnet only; nothing
   on it is reachable from the internet. Sections 1 to 14 are about it.
 - **hetzner** (`infra-hetzner`): a small Hetzner Cloud server (CAX, Arm64, Nuremberg) that runs
@@ -18,7 +18,7 @@ only says what to do, in order. Every step that needs your accounts or your hand
 
 The values below are the ones in [`production.yml`](production.yml) and
 [`roles/common/defaults/main.yml`](roles/common/defaults/main.yml): the tailnet names
-`infra-host` and `infra-hetzner`, the tags `tag:infra-server` and `tag:infra-ci`, the accounts
+`home` and `infra-hetzner`, the tags `tag:infra-server` and `tag:infra-ci`, the accounts
 `admin` and `deploy`, the domains `arbikullakshi.com` and `www.arbikullakshi.com`. If you
 change one, change that file first (through `master`) and use your value throughout. `192.168.1.50` stands for the server's LAN address and `setup`
 for the account the Ubuntu installer creates; use yours.
@@ -778,7 +778,7 @@ WebRTC addresses of its users.
 - Your laptop, on the same LAN for section 5, with: `ansible-core`, `ssh`, `ssh-copy-id`,
   `ssh-keygen`, `ssh-keyscan`, `nc`, `openssl`, `gh` (logged in to `somethim-home/infrastructure`), `cf`
   (logged in to the Cloudflare account that holds `arbikullakshi.com`), and a checkout of
-  `master`. The laptop must also be on the tailnet with MagicDNS on, so `infra-host`
+  `master`. The laptop must also be on the tailnet with MagicDNS on, so `home`
   resolves.
 - Admin access to the Tailscale tailnet, the Cloudflare account and the GitHub repository.
 - The router's admin page, to give the server a fixed DHCP lease. The router forwards **no**
@@ -827,7 +827,7 @@ sleep keys ignored) and that the network card listens for the magic packet (`Wak
    - **Storage**: use the entire disk, with LVM. On the summary screen, edit `ubuntu-lv` and
      set its size to the maximum: the installer leaves most of a large disk unallocated
      otherwise.
-   - **Profile**: your name; server name `infra-host`; username **`setup`** (anything but
+   - **Profile**: your name; server name `home`; username **`setup`** (anything but
      `admin`, `deploy` or `root`: provisioning creates `admin` and `deploy` itself and removes
      this account once `admin` works); a strong password, kept in your password manager until
      section 8.
@@ -846,7 +846,7 @@ sleep keys ignored) and that the network card listens for the magic packet (`Wak
    | `lsb_release -cs` | `resolute`, the `ubuntu_release` in `production.yml` |
    | `command -v docker` | nothing (no Docker yet); provisioning installs major `docker_engine_major` (`29`) |
    | `ip -4 -brief address` | the LAN address of the wired interface |
-   | `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` | `256 SHA256:… root@infra-host (ED25519)`: **write the `SHA256:` fingerprint down** |
+   | `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` | `256 SHA256:… root@home (ED25519)`: **write the `SHA256:` fingerprint down** |
 
    If the release differs, edit `production.yml` (through `master`) before anything else:
    provisioning stops with "Confirm the host's facts" when it does not match.
@@ -861,7 +861,7 @@ sleep keys ignored) and that the network card listens for the magic packet (`Wak
 
 1. **Access controls**: merge these into the policy file, and give nothing else access to
    `tag:infra-server`. Admins (you) reach the server on tcp 22 and the tailnet-only ports
-   (the `http://infra-host/` redirect 80, `home-tls` 443 for Home and every https name, the Beszel status dashboard 8090, Garage's S3 API 3900, the SFTPGo
+   (the `http://home/` redirect 80, `home-tls` 443 for Home and every https name, the Beszel status dashboard 8090, Garage's S3 API 3900, the SFTPGo
    file manager 8091, [section 12](#12-gpu-ai-and-media)); the CI runners on tcp 22 only;
    OpenSSH, not Tailscale SSH, is the login:
 
@@ -890,8 +890,8 @@ sleep keys ignored) and that the network card listens for the magic packet (`Wak
    `tag:infra-ci` only. Keep the client ID and secret for section 7. The Deploy workflow
    joins the tailnet with them, for each run, as an ephemeral `tag:infra-ci` node.
 
-Provisioning joins the server as `infra-host` with `--ssh=false --accept-dns=false
---accept-routes=false`, and on every run checks that it is on the tailnet as `infra-host`
+Provisioning joins the server as `home` with `--ssh=false --accept-dns=false
+--accept-routes=false`, and on every run checks that it is on the tailnet as `home`
 with exactly `tag:infra-server`. A stop there with "Check the auth key's tag and the
 policy's tagOwners" means the key was made without the tag, or the policy does not let you
 own it.
@@ -935,12 +935,12 @@ own it.
 
    ```bash
    cp inventory/hosts.example inventory/hosts
-   sed -i 's/^infra-host ansible_host=.*/infra-host ansible_host=192.168.1.50/' inventory/hosts
+   sed -i 's/^home ansible_host=.*/home ansible_host=192.168.1.50/' inventory/hosts
    ansible-playbook -e infra_host=home -u setup --ask-become-pass provision.yml
    ```
 
    `BECOME password` is `setup`'s password. Enter the Tailscale auth key from section 4 at the
-   prompt `Tailscale auth key for infra-host`.
+   prompt `Tailscale auth key for home`.
 
 Expect, in order: the checks pass (logged in as `setup`, Ubuntu `resolute`, no Docker yet);
 packages are upgraded and `unattended-upgrades` and `chrony` installed; ufw admits 22 on
@@ -955,8 +955,8 @@ keyboard-interactive login are turned off and root login stays off. The run ends
 ```
 setup stays until the first run as admin removes it.
 Set the admin sudo password: ssh -t setup@192.168.1.50 sudo passwd admin
-Then set ansible_host=infra-host in inventory/hosts and run: ansible-playbook -e infra_host=home -u admin --ask-become-pass provision.yml (RUNBOOK.md, "Second provision over the tailnet").
-This run did not reach infra-host over the tailnet, so ufw keeps 22/tcp open on the LAN. ...
+Then set ansible_host=home in inventory/hosts and run: ansible-playbook -e infra_host=home -u admin --ask-become-pass provision.yml (RUNBOOK.md, "Second provision over the tailnet").
+This run did not reach home over the tailnet, so ufw keeps 22/tcp open on the LAN. ...
 ```
 
 5. **Set the admin sudo password** (it asks for `setup`'s password first, then the new one
@@ -970,9 +970,9 @@ This run did not reach infra-host over the tailnet, so ufw keeps 22/tcp open on 
    workflow (which checks it strictly from `SSH_KNOWN_HOSTS`):
 
    ```bash
-   ssh-keyscan -t ed25519 infra-host | ssh-keygen -lf -       # must print section 3's SHA256: fingerprint
-   ssh-keyscan -t ed25519 infra-host > /tmp/kh && cat /tmp/kh >> ~/.ssh/known_hosts
-   ssh admin@infra-host true                                   # exits 0, no prompt: the tailnet path works
+   ssh-keyscan -t ed25519 home | ssh-keygen -lf -       # must print section 3's SHA256: fingerprint
+   ssh-keyscan -t ed25519 home > /tmp/kh && cat /tmp/kh >> ~/.ssh/known_hosts
+   ssh admin@home true                                   # exits 0, no prompt: the tailnet path works
    ```
 
    Keep `/tmp/kh` for section 7. A stop at "setup's authorized_keys … must hold only your own
@@ -1002,7 +1002,7 @@ or trailing spaces; the generated ones are.
 # SSH_KNOWN_HOSTS holds one line per host), the Tailscale OAuth client from section 4
 gh secret set SSH_PRIVATE_KEY --env production < ~/.ssh/infra-deploy
 gh secret set SSH_KNOWN_HOSTS --env production < /tmp/kh && rm /tmp/kh
-gh variable set SERVER_SSH_HOST --env production --body infra-host
+gh variable set SERVER_SSH_HOST --env production --body home
 gh variable set TS_OAUTH_CLIENT_ID --env production --body '<client id>'
 gh secret set TS_OAUTH_SECRET --env production                     # paste the OAuth client secret
 
@@ -1044,7 +1044,7 @@ secrets" or "`<name>` holds a $, quote, …".
 provision runs exactly like this:
 
 ```bash
-cp inventory/hosts.example inventory/hosts      # [home] infra-host ansible_host=infra-host
+cp inventory/hosts.example inventory/hosts      # [home] home ansible_host=home
 ansible-playbook -e infra_host=home -u admin --ask-become-pass provision.yml
 ```
 
@@ -1055,8 +1055,8 @@ message at the end. Then, from the laptop:
 
 ```bash
 nc -z -w 5 192.168.1.50 22                      # times out or is refused (exit 1)
-ssh admin@infra-host sudo ufw status            # Status: active; 22, 80, 443, 3900, 8090, 8091/tcp on tailscale0, nothing else
-ssh admin@infra-host sudo docker ps --format '{{.Names}} {{.Ports}}'   # no "->": nothing is published
+ssh admin@home sudo ufw status            # Status: active; 22, 80, 443, 3900, 8090, 8091/tcp on tailscale0, nothing else
+ssh admin@home sudo docker ps --format '{{.Names}} {{.Ports}}'   # no "->": nothing is published
 ```
 
 From now on the keyboard and monitor take the admin password if the tailnet is unreachable
@@ -1260,11 +1260,11 @@ never ends up resolving nothing. The LAN interface stops using the router's reso
 boot; the run says so ("needs a reboot"). Then:
 
 ```bash
-ssh -t admin@infra-host sudo reboot
+ssh -t admin@home sudo reboot
 ansible-playbook -e infra_host=home -u admin --ask-become-pass provision.yml --tags host   # verify: TLS on, the four servers, no LAN or tailnet resolver
-ssh admin@infra-host resolvectl dnsovertls                              # Global: yes
-ssh admin@infra-host resolvectl dns                                     # Global: the four servers; enp8s0 and tailscale0: none
-ssh admin@infra-host resolvectl query www.gutenberg.org                 # an address, "Data was acquired via local or encrypted transport: yes"
+ssh admin@home resolvectl dnsovertls                              # Global: yes
+ssh admin@home resolvectl dns                                     # Global: the four servers; enp8s0 and tailscale0: none
+ssh admin@home resolvectl query www.gutenberg.org                 # an address, "Data was acquired via local or encrypted transport: yes"
 ```
 
 **MagicDNS** is not affected: the server runs Tailscale with `--accept-dns=false`, so it never
@@ -1288,7 +1288,7 @@ The way in that depends on neither sshd, keys nor the tailnet is the **server's 
 and monitor**: log in as `admin` with its password. From there:
 
 - **The tailnet is down or the server left it**: `tailscale status`. If it is logged out,
-  `sudo tailscale up --auth-key=<new one-off key, tag:infra-server> --hostname=infra-host
+  `sudo tailscale up --auth-key=<new one-off key, tag:infra-server> --hostname=home
   --advertise-tags=tag:infra-server --ssh=false --accept-dns=false --accept-routes=false`
   (make the key as in section 4).
 - **fail2ban banned you** (only possible from outside the tailnet, so only while LAN 22 is
@@ -1313,10 +1313,10 @@ after a firmware update (which can reset them). You need a second device on the 
 
 ```bash
 # 1. On the server: magic-packet wake is on (provisioning reads this back too)
-ssh admin@infra-host sudo ethtool enp8s0 | grep Wake-on    # Supports Wake-on: pumbg / Wake-on: g
+ssh admin@home sudo ethtool enp8s0 | grep Wake-on    # Supports Wake-on: pumbg / Wake-on: g
 
 # 2. Switch it off: from Home (once the Home app has its power control), or
-ssh admin@infra-host sudo systemctl poweroff
+ssh admin@home sudo systemctl poweroff
 
 # 3. From the other device on the LAN, once the fans have stopped (about 30 s).
 #    MAC is the LAN interface's address: `ip -br link show enp8s0` on the server (third column).
@@ -1327,7 +1327,7 @@ wakeonlan "$MAC"                                     # Debian/Ubuntu/Arch packag
 # A phone works too: any Wake-on-LAN app, MAC "$MAC", broadcast 255.255.255.255 (or the LAN's, 192.168.1.255), port 9.
 
 # 4. The server powers on; about a minute later:
-tailscale ping infra-host && curl -sI https://arbikullakshi.com/ | head -1
+tailscale ping home && curl -sI https://arbikullakshi.com/ | head -1
 ```
 
 If it stays off: the network card's link light should stay lit while the server is off; when
@@ -1448,7 +1448,7 @@ deleted within about two months is still in an older snapshot. Unchanged files a
 between snapshots, so each night only costs what changed. The films' and series' videos and the
 AI models (Home's `llama-models`) are not backed up: the videos would not fit, the
 models download again ([Home's AI models](#homes-ai-models)). Check last night's run with
-`ssh admin@infra-host journalctl -u infra-backup.service --since yesterday`; a failed one also
+`ssh admin@home journalctl -u infra-backup.service --since yesterday`; a failed one also
 logs "the nightly backup FAILED" at error priority, and its unfinished
 `snapshots/.<date>.partial` stays until the next run.
 
@@ -1456,7 +1456,7 @@ logs "the nightly backup FAILED" at error priority, and its unfinished
 files): find it in a snapshot and copy it out:
 
 ```bash
-ssh -t admin@infra-host
+ssh -t admin@home
 sudo ls /srv/backup/snapshots/
 sudo find /srv/backup/snapshots/*/media/books -iname '*orwell*'
 ```
@@ -1491,7 +1491,7 @@ Then from the laptop, through an SSH tunnel, with the same key as the live bucke
 that night's metadata):
 
 ```bash
-ssh -N -L 3910:127.0.0.1:3910 admin@infra-host &
+ssh -N -L 3910:127.0.0.1:3910 admin@home &
 k="$(op item get 'infra production secrets' --vault 'Home Server' --fields label=GARAGE_OWNER_ACCESS_KEY_ID --reveal)"
 p="$(op item get 'infra production secrets' --vault 'Home Server' --fields label=GARAGE_OWNER_SECRET_KEY --reveal)"
 old=":s3,provider=Other,endpoint=http://127.0.0.1:3910,region=garage,force_path_style=true,access_key_id=$k,secret_access_key=$p:files"
@@ -1507,7 +1507,7 @@ container, copy the volume back from a snapshot, start. The trees keep numeric o
 retired app's kept volume has no container to stop; only the `rsync` applies.
 
 ```bash
-ssh -t admin@infra-host
+ssh -t admin@home
 sudo docker stop beszel
 v="$(sudo docker volume inspect --format '{{.Mountpoint}}' beszel-data)"
 sudo rsync -a --delete --numeric-ids /srv/backup/snapshots/<date>/volumes/beszel-data/ "$v/"
@@ -1593,14 +1593,14 @@ tailnet name and their own port, over plain http, which WireGuard encrypts.
 
 | Service | Address (on the tailnet) | Container port |
 | --- | --- | --- |
-| Home (the owner's app: sign-in, dashboard, Home Files) | `https://home.arbikullakshi.com/` (`http://infra-host/` links there) | 8080 (`home-server`, no host port); 80 (`home`) |
-| Files (SFTPGo, the file manager) | `http://infra-host:8091/web/client`; WebDAV at `https://home.arbikullakshi.com/dav` | 8091, 8092 (WebDAV, media network only) |
-| Beszel (server status) | `http://infra-host:8090` | 8090 |
-| Garage (S3 behind Files) | `http://infra-host:3900` (path-style, region `garage`) | 3900 |
+| Home (the owner's app: sign-in, dashboard, Home Files) | `https://home.arbikullakshi.com/` (`http://home/` links there) | 8080 (`home-server`, no host port); 80 (`home`) |
+| Files (SFTPGo, the file manager) | `http://home:8091/web/client`; WebDAV at `https://home.arbikullakshi.com/dav` | 8091, 8092 (WebDAV, media network only) |
+| Beszel (server status) | `http://home:8090` | 8090 |
+| Garage (S3 behind Files) | `http://home:3900` (path-style, region `garage`) | 3900 |
 
 ### Disks
 
-At the server's console (or `ssh admin@infra-host`), with both HDDs connected. **Formatting
+At the server's console (or `ssh admin@home`), with both HDDs connected. **Formatting
 erases the disk**: check the model, size, serial and transport twice, and never touch the SSD
 that holds Ubuntu (the one with the `ubuntu-vg` partitions).
 
@@ -1637,8 +1637,8 @@ keeps the backup disk root-only. While a configured disk is missing its mountpoi
 nothing lands on the SSD in its place. Check after provisioning:
 
 ```bash
-ssh admin@infra-host findmnt /srv/media /srv/backup        # both, ext4, by UUID
-ssh admin@infra-host ls -l /srv/media                      # s3 drwx------ media media, home-files drwx------ home-server home-server, the other five drwxrwsr-x, media media
+ssh admin@home findmnt /srv/media /srv/backup        # both, ext4, by UUID
+ssh admin@home ls -l /srv/media                      # s3 drwx------ media media, home-files drwx------ home-server home-server, the other five drwxrwsr-x, media media
 ```
 
 ### Tailscale grants
@@ -1659,7 +1659,7 @@ An existing policy gets the ports it lacks from `~/.cache/infra-tailscale-setup.
 
 Home adds no port: it is served by `home-tls` on 443, which the grant already holds, and
 `home-server` publishes nothing. `tag:infra-ci` gets no new port. Check from the laptop once the release below is done:
-`nc -z -w 5 infra-host 8090` succeeds, and `nc -z -w 5 192.168.1.50 8090` (the LAN address)
+`nc -z -w 5 home 8090` succeeds, and `nc -z -w 5 192.168.1.50 8090` (the LAN address)
 times out.
 
 ### Provision, reboot and check the GPU
@@ -1688,11 +1688,11 @@ and is not loaded yet … Reboot when it suits you": the driver loads at the nex
 (the sites are back when Docker has restarted the stacks, about a minute), then verify:
 
 ```bash
-ssh -t admin@infra-host sudo reboot
+ssh -t admin@home sudo reboot
 ansible-playbook -e infra_host=home -u admin --ask-become-pass provision.yml --tags gpu,host
-ssh admin@infra-host nvidia-smi                        # the RTX 2060, 12288MiB, driver 580.x
-ssh admin@infra-host sudo docker info --format '{{json .Runtimes}}'    # includes "nvidia"
-ssh admin@infra-host systemctl list-timers infra-backup.timer           # next run tonight, 02:30 UTC
+ssh admin@home nvidia-smi                        # the RTX 2060, 12288MiB, driver 580.x
+ssh admin@home sudo docker info --format '{{json .Runtimes}}'    # includes "nvidia"
+ssh admin@home systemctl list-timers infra-backup.timer           # next run tonight, 02:30 UTC
 ```
 
 The second run passes "Require nvidia-smi to see the GPU through the loaded driver". With
@@ -1707,15 +1707,15 @@ accepted with their tailnet ports, bind mounts and GPU, "starting ai", "starting
 100.x.y.z alone".
 
 ```bash
-ssh admin@infra-host sudo docker exec llama nvidia-smi -L   # GPU 0: NVIDIA GeForce RTX 2060 (inside the container)
-ssh admin@infra-host sudo docker ps --format '{{.Names}} {{.Ports}}'   # ports only on 100.x.y.z
+ssh admin@home sudo docker exec llama nvidia-smi -L   # GPU 0: NVIDIA GeForce RTX 2060 (inside the container)
+ssh admin@home sudo docker ps --format '{{.Names}} {{.Ports}}'   # ports only on 100.x.y.z
 ```
 
 `llama` (llama-server, Home's AI) starts with no model loaded and answers `/health`; it
 loads a model only when Home asks, from the files of [Home's AI models](#homes-ai-models):
 
 ```bash
-ssh -t admin@infra-host sudo docker logs llama 2>&1 | grep -i missing   # nothing once the models are downloaded
+ssh -t admin@home sudo docker logs llama 2>&1 | grep -i missing   # nothing once the models are downloaded
 ```
 
 ### Home's AI models
@@ -1736,7 +1736,7 @@ above and accept the Gemma Terms of Use, then create a **read** access token (Se
 Tokens) and keep it in 1Password ("infra production secrets", field `HF_TOKEN`). The Qwen files
 are public.
 
-On the server (`ssh -t admin@infra-host`), this function downloads one file as the `ai` account
+On the server (`ssh -t admin@home`), this function downloads one file as the `ai` account
 into the volume through a throwaway, read-only curl container (the same pinned image the media
 stack uses), resumes an interrupted download, checks the SHA-256 and only then gives the file
 its name; with `-` instead of a checksum it prints the file's SHA-256 for you to compare:
@@ -1793,10 +1793,10 @@ of the list, release, then `sudo rm` its file from the volume.
 After the release, from the laptop (on the tailnet):
 
 1. **Home**, `https://home.arbikullakshi.com/setup`: see [Home](#home) for the first setup.
-1. **Beszel**, `http://infra-host:8090`: nothing to set up. Sign in with `status_owner_email`
-   (`production.yml`) and `BESZEL_PASSWORD`; `infra-host` is already listed
+1. **Beszel**, `http://home:8090`: nothing to set up. Sign in with `status_owner_email`
+   (`production.yml`) and `BESZEL_PASSWORD`; `home` is already listed
    ([The status dashboard](#the-status-dashboard)).
-1. **Files**, `http://infra-host:8091/web/client`: nothing to set up. Sign in as
+1. **Files**, `http://home:8091/web/client`: nothing to set up. Sign in as
    `owner` with `FILES_PASSWORD` ([Files](#files-s3-storage)).
 
 ### The links page
@@ -1805,7 +1805,7 @@ The links page's two tiles at `https://home.arbikullakshi.com/` were replaced by
 What is left of it, in the media stack, each on the Tailscale address only:
 
 - `home` (busybox `httpd`, the page is in `stack/media/docker-compose.yml`) on port 80:
-  `http://infra-host/` sends the browser on to `https://home.arbikullakshi.com/`, with plain
+  `http://home/` sends the browser on to `https://home.arbikullakshi.com/`, with plain
   links to Home, the file manager (`:8091`), Status (`:8090`) and S3 (`:3900`).
 - `home-tls` (Traefik, the edge image) on port 443, for `https://home.arbikullakshi.com/` (Home's
   `home-server`; `/dav` goes to SFTPGo's WebDAV) over the media network, with no read or write
@@ -1820,7 +1820,7 @@ record (deleted 2026-10-28):
 
 ```bash
 Z=<zone id>        # cf zones list: the id of the apex domain's zone
-TS_IP=<100.x.y.z>  # the server's Tailscale IPv4: ssh admin@infra-host tailscale ip -4
+TS_IP=<100.x.y.z>  # the server's Tailscale IPv4: ssh admin@home tailscale ip -4
 cf dns records create -z $Z --body '{"type":"A","name":"home","content":"'"$TS_IP"'","proxied":false,"comment":"tailnet-only Home (home-tls)"}'
 ```
 
@@ -1854,7 +1854,7 @@ the release that brings `home-tls`. The release then asks Home's name over https
 Tailscale address and waits up to 5 minutes for the certificate ("home-tls serves https with a
 trusted certificate on 100.x.y.z for home.arbikullakshi.com"): `https://home.arbikullakshi.com/healthz`
 must answer 200 (home-server; a 404 means no route, 502 a container home-tls cannot reach). A refused token shows in
-`ssh admin@infra-host sudo docker logs home-tls`.
+`ssh admin@home sudo docker logs home-tls`.
 
 ### The status dashboard and S3 secrets
 
@@ -1886,8 +1886,8 @@ A release refuses to render without all seven. Then provision (it creates the `b
 
 ### The status dashboard
 
-Beszel at `http://infra-host:8090` (the all-systems overview,
-infra-host and any other retained systems; click one for its page (remove the retired ci-runners row during section 13 cleanup)): CPU, memory, load, temperatures, the GPU
+Beszel at `http://home:8090` (the all-systems overview,
+home and any other retained systems; click one for its page (remove the retired ci-runners row during section 13 cleanup)): CPU, memory, load, temperatures, the GPU
 (use, memory, power), the SSD, the media disk and the backup disk, and every container's CPU,
 memory and network, with history. Sign in with `status_owner_email` from `production.yml` and
 `BESZEL_PASSWORD`:
@@ -1898,18 +1898,18 @@ op item get "infra production secrets" --vault "Home Server" --fields label=BESZ
 
 Everything is code: the hub (`beszel`) creates that login on its first start; `beszel-pair`
 makes `BESZEL_AGENT_TOKEN` your universal token and hands the agent the hub's key; the agent
-(`beszel-agent`) connects and appears as `infra-host`. It sees Docker only through
+(`beszel-agent`) connects and appears as `home`. It sees Docker only through
 `beszel-socket-proxy` (`roles/beszel`), which allows four reads (version, engine info, the
 container list, one container's stats): no inspect, so no container's environment, and no
 logs, which is why the dashboard's container "details" and "logs" buttons show nothing. The
 agent is not on the host network, so the host's own network totals are not shown, only each
 container's. The backup disk's size shows once it is mounted; after mounting it by hand,
-`ssh admin@infra-host sudo docker restart beszel-agent`. Alerts (e-mail or a webhook) can be set
+`ssh admin@home sudo docker restart beszel-agent`. Alerts (e-mail or a webhook) can be set
 in the dashboard; they live in `beszel-data`, which the nightly backup copies.
 
 ### Files (S3 storage)
 
-**The file manager.** `http://infra-host:8091/web/client` is SFTPGo's web
+**The file manager.** `http://home:8091/web/client` is SFTPGo's web
 client on the `files` bucket. It stores only what you put there on purpose (no device backup or
 sync of any kind); its file list works like a desktop's:
 
@@ -1945,9 +1945,9 @@ start. Share links, sessions and the key that signs them (`web-signing.key`, mad
 `sftpgo-data`, which the nightly backup copies (SFTPGo stopped for that copy alone). The log's first line is `files:
 Drive-style file list on`; `files: WARNING … serving SFTPGo's own file list` means the image's
 file-list page is not the one the Drive behaviour was written against (a re-pin skipped
-`ci/files-ui.sh`): everything still works, only clicks and previews are SFTPGo's own. `ssh admin@infra-host sudo docker logs sftpgo` shows sign-ins and transfers.
+`ci/files-ui.sh`): everything still works, only clicks and previews are SFTPGo's own. `ssh admin@home sudo docker logs sftpgo` shows sign-ins and transfers.
 
-**Straight to S3.** Garage at `http://infra-host:3900`: S3-compatible storage, region `garage`, path-style
+**Straight to S3.** Garage at `http://home:3900`: S3-compatible storage, region `garage`, path-style
 addressing, bucket `files`, over the tailnet only (plain http; Tailscale encrypts the link).
 Objects are on the media disk (`/srv/media/s3`), the metadata on the SSD (`garage-meta`); the
 nightly backup stops Garage only while it copies `garage-meta` and `/srv/media/s3` into the same snapshot, so the two match, and starts it right after; a file deleted from the bucket stays in older snapshots for about two months.
@@ -1955,7 +1955,7 @@ nightly backup stops Garage only while it copies `garage-meta` and `/srv/media/s
 The key is the one in 1Password; with rclone on the laptop:
 
 ```bash
-rclone config create home s3 provider=Other endpoint=http://infra-host:3900 \
+rclone config create home s3 provider=Other endpoint=http://home:3900 \
   region=garage force_path_style=true \
   access_key_id="$(op item get 'infra production secrets' --vault "Home Server" --fields label=GARAGE_OWNER_ACCESS_KEY_ID --reveal)" \
   secret_access_key="$(op item get 'infra production secrets' --vault "Home Server" --fields label=GARAGE_OWNER_SECRET_KEY --reveal)"
@@ -1965,9 +1965,9 @@ rclone ls home:files
 
 Copy deliberately (`rclone copy`); nothing here is set up to sync or back up a device on its own,
 and none should be. Any S3 client works the same way (Cyberduck, S3 Files, …): S3-compatible, server
-`infra-host`, port 3900, no TLS, path-style. `garage-setup` assigns the node's layout once,
+`home`, port 3900, no TLS, path-style. `garage-setup` assigns the node's layout once,
 imports your key (`garage-setup.env`) and gives it read, write and owner rights on `files` on
-every release; `ssh admin@infra-host sudo docker logs garage-setup` shows what it did. More
+every release; `ssh admin@home sudo docker logs garage-setup` shows what it did. More
 buckets: add their names to `GARAGE_BUCKETS` in `stack/media/docker-compose.yml` and release.
 Garage's own web UIs are not used (the one community UI has had no release in a year and would
 need Garage's full admin token); the file manager above is the interface.
@@ -2044,7 +2044,7 @@ Home's own settings, in this order:
 **Owner recovery**, when every factor and recovery code is lost: on the server,
 
 ```bash
-ssh -t admin@infra-host sudo docker exec home-server /home-server reset-owner
+ssh -t admin@home sudo docker exec home-server /home-server reset-owner
 ```
 
 removes the owner's password, factors, sessions and devices; setup runs again (step 7). The
@@ -2058,12 +2058,12 @@ release.
 **Status card.** Off until a read-only Beszel user exists; creating it is a manual step in
 Beszel's own admin pages:
 
-1. `http://infra-host:8090/_/` (PocketBase's admin pages), sign in as its
+1. `http://home:8090/_/` (PocketBase's admin pages), sign in as its
    superuser (on this hub, `status_owner_email` and `BESZEL_PASSWORD`; not checked against a
    running hub yet).
 2. Collections → `users` → New record: an email of your choosing (e.g. a `+home` alias of
    yours), a password from `openssl rand -hex 16`, role `readonly`, verified on. Save.
-3. Collections → `systems` → `infra-host` → add that user to `users`. Save.
+3. Collections → `systems` → `home` → add that user to `users`. Save.
 4. Put the email in `production.yml` (`home_beszel_user`) on `master`, set the password as the
    `HOME_BESZEL_PASSWORD` secret (and in 1Password), and release. home-server then reads
    `http://beszel:8090` over the media network.
@@ -2079,7 +2079,7 @@ Project Gutenberg's catalog and books from `www.gutenberg.org` over https. **AI*
 llama-server ([Home's AI models](#homes-ai-models)). What each needs and why:
 [docs/stacks.md](docs/stacks.md#home).
 
-**Logs**: `ssh admin@infra-host sudo docker logs home-server` (sign-ins, mail sent or refused by
+**Logs**: `ssh admin@home sudo docker logs home-server` (sign-ins, mail sent or refused by
 Resend, Media scans, Books' catalog, AI answers), `sudo docker logs home-keys` ("the keys and
 passwords are in place"), `sudo docker logs llama` (models loading and unloading).
 
@@ -2101,15 +2101,15 @@ it. **Owner action**, once:
 
    ```bash
    ansible-playbook -e infra_host=home -u admin --ask-become-pass provision.yml --tags common,host
-   ssh admin@infra-host systemctl is-active home-power.path      # active
-   ssh admin@infra-host findmnt /run/home-power                   # tmpfs … mode=700,uid=65532,gid=65532
+   ssh admin@home systemctl is-active home-power.path      # active
+   ssh admin@home findmnt /run/home-power                   # tmpfs … mode=700,uid=65532,gid=65532
    ```
 
 2. **Copy the key into the secret** (and 1Password) without showing it:
 
    ```bash
    read -rsp 'admin sudo password: ' pw; echo
-   k="$(printf '%s\n' "$pw" | ssh admin@infra-host 'sudo -S -p "" cat /etc/infra/home-power.key')"; unset pw
+   k="$(printf '%s\n' "$pw" | ssh admin@home 'sudo -S -p "" cat /etc/infra/home-power.key')"; unset pw
    [[ "$k" =~ ^[A-Za-z0-9+/]{43}=$ ]] &&
      op item edit "infra production secrets" --vault "Home Server" "HOME_POWER_KEY[password]=$k" >/dev/null &&
      printf %s "$k" | gh secret set HOME_POWER_KEY --env production -R somethim-home/infrastructure; unset k
@@ -2121,12 +2121,12 @@ it. **Owner action**, once:
 4. **Check that junk is refused** (nothing is powered off):
 
    ```bash
-   ssh -t admin@infra-host 'echo junk | sudo tee /run/home-power/request.json >/dev/null; sleep 2; sudo journalctl -t home-power -n 1 --no-pager'
+   ssh -t admin@home 'echo junk | sudo tee /run/home-power/request.json >/dev/null; sleep 2; sudo journalctl -t home-power -n 1 --no-pager'
    # home-power: refused request.json: it is not JSON; removed
    ```
 
 5. **A real request** (reboots the server; at a quiet moment), signed exactly as Home signs it,
-   in a session on the server (`ssh -t admin@infra-host`):
+   in a session on the server (`ssh -t admin@home`):
 
    ```bash
    sudo python3 -I - <<'PY'
@@ -2143,7 +2143,7 @@ it. **Owner action**, once:
 
    With `"poweroff"` instead, the server stays off: [Wake-on-LAN](#wake-on-lan) brings it back.
 
-**Logs**: `ssh -t admin@infra-host sudo journalctl -t home-power` (one line per request: accepted, or
+**Logs**: `ssh -t admin@home sudo journalctl -t home-power` (one line per request: accepted, or
 refused and why; never the request itself). A refused request is harmless; if they come from Home
 and say `wrong hmac`, the secret and the host's key differ (step 2, then release).
 **Stuck**: `systemctl --failed` listing `home-power.service` means the key or the state cannot be
@@ -2157,12 +2157,12 @@ Install Tailscale on the device (App Store / Play Store) and sign in with the sa
 the laptop, so it is one of `autogroup:admin`'s devices. Then open
 `https://home.arbikullakshi.com/` (Home) or the addresses in the table above:
 
-- Files in the browser (`http://infra-host:8091/web/client`), or WebDAV at
+- Files in the browser (`http://home:8091/web/client`), or WebDAV at
   `https://home.arbikullakshi.com/dav`
-- S3 apps: server `infra-host`, port 3900, TLS off, path-style, region `garage`
+- S3 apps: server `home`, port 3900, TLS off, path-style, region `garage`
 
 The phone resolves `home.arbikullakshi.com` through public DNS (the record points at the
-Tailscale address) and `infra-host` through Tailscale's MagicDNS. A device that is not on the
+Tailscale address) and `home` through Tailscale's MagicDNS. A device that is not on the
 tailnet gets nothing, by design.
 
 ### Retired apps (2026-10-20)
@@ -2181,7 +2181,7 @@ you delete it. Copy out anything you want to keep first (the old snapshots on th
 hold it for about two more months), then:
 
 ```bash
-ssh -t admin@infra-host 'sudo rm -rf /srv/media/photos /srv/backup/immich; sudo docker volume rm immich-pgdata immich-ml-cache; sudo docker network rm immich'
+ssh -t admin@home 'sudo rm -rf /srv/media/photos /srv/backup/immich; sudo docker volume rm immich-pgdata immich-ml-cache; sudo docker network rm immich'
 ``` What is kept, and what the owner may clean up (the four unused secrets, the old
 Tailscale grants), is in [docs/stacks.md](docs/stacks.md#retired-apps-2026-10-20).
 
@@ -2200,7 +2200,7 @@ The nightly backup did not copy the volume.
 On a server that still has them, when a release without Ollama is current, do these steps:
 
 ```bash
-ssh -t admin@infra-host
+ssh -t admin@home
 sudo docker ps -a --filter name=ollama --format '{{.Names}} {{.Status}}'   # nothing; if a container is listed, release first
 sudo docker volume inspect ollama-models --format '{{.Mountpoint}}'          # exists?
 sudo du -sh "$(sudo docker volume inspect ollama-models --format '{{.Mountpoint}}')"  # what it frees
@@ -2247,14 +2247,14 @@ The run ends with the proxy's NAT type (`restricted` is normal behind a home rou
 **See what it does:**
 
 ```bash
-ssh -t admin@infra-host 'sudo docker logs snowflake-proxy 2>&1 | grep -iE "connections|NAT type" | tail'
+ssh -t admin@home 'sudo docker logs snowflake-proxy 2>&1 | grep -iE "connections|NAT type" | tail'
 ```
 
 Every hour it logs a summary: completed connections and traffic relayed.
 
 **Stop it:** set `snowflake_enabled: false` in `production.yml`, merge to `master`, and run the
 same provisioning command; it removes the container, its fence and its files. To pause it for a
-while instead: `ssh -t admin@infra-host sudo docker stop snowflake-proxy` (it starts again at the
+while instead: `ssh -t admin@home sudo docker stop snowflake-proxy` (it starts again at the
 next boot or provisioning run).
 
 **Re-pin**: docs/agents.md, "Re-pinning third-party images".
@@ -2414,7 +2414,7 @@ None of this changes what visitors see: the names still point at the home server
 
 ```bash
 # The host key: SSH_KNOWN_HOSTS holds one line per host
-{ ssh-keyscan -t ed25519 infra-host; cat /tmp/kh-hetzner; } | gh secret set SSH_KNOWN_HOSTS --env production && rm /tmp/kh-hetzner
+{ ssh-keyscan -t ed25519 home; cat /tmp/kh-hetzner; } | gh secret set SSH_KNOWN_HOSTS --env production && rm /tmp/kh-hetzner
 gh variable set HETZNER_SSH_HOST --env production --body infra-hetzner
 
 # R2 (step 5); paste each value at the prompt
@@ -2430,7 +2430,7 @@ gh secret set CF_ORIGIN_CERT --env production < origin.pem
 gh secret set CF_ORIGIN_KEY --env production < origin.key && shred -u origin.key
 ```
 
-Compare `ssh-keyscan -t ed25519 infra-host | ssh-keygen -lf -` with the home server's known
+Compare `ssh-keyscan -t ed25519 home | ssh-keygen -lf -` with the home server's known
 fingerprint before trusting it again.
 
 ### 7. First release
@@ -2521,9 +2521,9 @@ Open `https://next.arbikullakshi.com`:
    is not kept):
 
    ```bash
-   ssh admin@infra-host 'sudo docker rm -f portfolio prizm-provider prizm-web cloudflared edge-traefik edge-socket-proxy postgresql'
-   ssh admin@infra-host 'sudo docker volume rm pgdata-v18 portfolio-media hypernova_prizm-storage'
-   ssh admin@infra-host 'sudo docker network rm edge data edge-socket && sudo rm -rf /opt/edge'
+   ssh admin@home 'sudo docker rm -f portfolio prizm-provider prizm-web cloudflared edge-traefik edge-socket-proxy postgresql'
+   ssh admin@home 'sudo docker volume rm pgdata-v18 portfolio-media hypernova_prizm-storage'
+   ssh admin@home 'sudo docker network rm edge data edge-socket && sudo rm -rf /opt/edge'
    ```
 
    The nightly backup skips the database dump once `postgresql` is gone; the old snapshots on the

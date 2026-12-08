@@ -80,7 +80,7 @@ leading or trailing spaces, which Compose would rewrite.
 | `R2_BACKUP_ACCESS_KEY_ID` / `R2_BACKUP_SECRET_ACCESS_KEY` | (hetzner) A second R2 key, Object Read & Write on `portfolio-backups` only, for the daily database dump; must differ from the portfolio's. Only in `database/backup.env`, read by `infra-pg-backup`'s rclone container ([database.md](database.md#backups)) |
 | `CF_ORIGIN_CERT` / `CF_ORIGIN_KEY` | (hetzner) The Cloudflare Origin CA certificate for `arbikullakshi.com` and `*.arbikullakshi.com` and its private key, PEM. Rendered only into `edge/tls.yml`, which `infra-apply` installs for the edge Traefik ([edge.md](edge.md#tls)) |
 | `SSH_PRIVATE_KEY` | Private half of the CI deploy key ([RUNBOOK.md](../RUNBOOK.md#5-first-provision-over-the-lan)). The public half is committed at `roles/common/files/deploy_key.pub` and installed for `deploy` only |
-| `SSH_KNOWN_HOSTS` | The hosts' verified key lines under their tailnet names, one per host: `infra-host ssh-ed25519 AAAA…` and `infra-hetzner ssh-ed25519 AAAA…` ([RUNBOOK.md](../RUNBOOK.md#5-first-provision-over-the-lan), [15](../RUNBOOK.md#15-hetzner-host)) |
+| `SSH_KNOWN_HOSTS` | The hosts' verified key lines under their tailnet names, one per host: `home ssh-ed25519 AAAA…` and `infra-hetzner ssh-ed25519 AAAA…` ([RUNBOOK.md](../RUNBOOK.md#5-first-provision-over-the-lan), [15](../RUNBOOK.md#15-hetzner-host)) |
 | `TS_OAUTH_SECRET` | Secret of the Tailscale OAuth client (scope Auth Keys: write, tag `tag:infra-ci`) |
 | `HOME_TLS_CF_DNS_TOKEN` | Cloudflare API token with Zone Read and DNS Edit on arbikullakshi.com only, for `home-tls`'s Let's Encrypt DNS-01 challenge ([RUNBOOK.md](../RUNBOOK.md#the-links-page)). Rendered only into `media/home-tls.env`, read only by `home-tls`. Rotating it changes nothing but the next renewal's credentials |
 | `BESZEL_PASSWORD` | The owner's Beszel dashboard password (`openssl rand -hex 16`, at least 16 letters and digits). Creates the login on the hub's first start only (`media/beszel.env`, `beszel`); `beszel-pair` signs in with it (`media/beszel-pair.env`). Change it in the dashboard first, then here |
@@ -113,7 +113,7 @@ since plan 023 ([RUNBOOK.md, 15](../RUNBOOK.md#15-hetzner-host), step 11).
 | --- | --- |
 | `GHCR_USERNAME` | The GHCR account `GHCR_TOKEN` belongs to, `[A-Za-z0-9-]+` |
 | `TS_OAUTH_CLIENT_ID` | ID of the Tailscale OAuth client |
-| `SERVER_SSH_HOST` | The home server's tailnet name, `infra-host` |
+| `SERVER_SSH_HOST` | The home server's tailnet name, `home` |
 | `HETZNER_SSH_HOST` | The hetzner host's tailnet name, `infra-hetzner`. With `SERVER_SSH_HOST`, the only addresses the workflow SSHes to |
 | `R2_PUBLIC_BUCKET` / `R2_PRIVATE_BUCKET` | (hetzner) The portfolio's two media buckets (portfolio plan 011), different names |
 | `MEDIA_PUBLIC_BASE` | (hetzner) The public bucket's https base URL, `https://media.arbikullakshi.com` |
@@ -133,7 +133,7 @@ like it. [deploy-home.md](deploy-home.md#5-the-secrets) sets the Home ones witho
 | --- | --- | --- | --- | --- | --- |
 | `SSH_PRIVATE_KEY`, `SSH_KNOWN_HOSTS` | secret | yes | set | RUNBOOK section 5 | the key file `~/.ssh/infra-deploy` |
 | `TS_OAUTH_SECRET` / `TS_OAUTH_CLIENT_ID` | secret / variable | yes | set | Tailscale OAuth client, RUNBOOK section 4 | Tailscale |
-| `SERVER_SSH_HOST`, `HETZNER_SSH_HOST`, `GHCR_USERNAME` | variable | yes | `HETZNER_SSH_HOST` new | `infra-host`, `infra-hetzner`; the GHCR account | – |
+| `SERVER_SSH_HOST`, `HETZNER_SSH_HOST`, `GHCR_USERNAME` | variable | yes | `HETZNER_SSH_HOST` new | `home`, `infra-hetzner`; the GHCR account | – |
 | `GHCR_TOKEN` | secret | yes | set | classic token, `read:packages` | "GHCR read token (infra)" |
 | `HOME_TLS_CF_DNS_TOKEN` | secret | yes | set | Cloudflare API token, DNS Edit on the zone | "Cloudflare DNS token (home TLS)" |
 | `POSTGRES_SUPERUSER_PASSWORD`, `PORTFOLIO_DB_PASSWORD` | secret | yes (hetzner) | set | `openssl rand -hex 24` each | none (nobody types them) |
@@ -258,7 +258,7 @@ the public check through Cloudflare). It keeps only `current` and `previous`.
 ## Provisioning
 
 ```bash
-cp inventory/hosts.example inventory/hosts       # [home] infra-host, [hetzner] infra-hetzner
+cp inventory/hosts.example inventory/hosts       # [home] home, [hetzner] infra-hetzner
 ansible-playbook -e infra_host=home -u admin --ask-become-pass provision.yml
 ansible-playbook -e infra_host=hetzner -u admin --ask-become-pass provision.yml
 ```
