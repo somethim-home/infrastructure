@@ -1,0 +1,36 @@
+# tileserver-gl for Atlas (plan docs/plans/places.md 7.2 in somethim/hearth): draws the PNG tiles of the planet PMTiles
+# on the content disk for home-server only, over the internal content network. It publishes no port and has no route
+# out. Started and stopped with the disk by home-content.target (systemd/home-content.target), not at boot.
+[Unit]
+Description=tileserver-gl (Atlas: the offline world map)
+# Stops with the disk: hearth-content-online.service stops home-content.target when the disk goes.
+PartOf=home-content.target
+
+[Quadlet]
+# Wants, not Requires, for the mount of the disk's folder (as home-server.container).
+SetMountsDependency=Wants
+
+[Container]
+ContainerName=home-tiles
+# tileserver-gl 5.7.0, pinned by digest (amd64). home-server content atlas fetch writes config.json and style.json
+# beside the planet, the fonts and the sprites; the style's id is HOME_ATLAS_STYLE in home-server.container.
+Image=docker.io/maptiler/tileserver-gl@sha256:61f07d911df3abb4f79bcc0fe9d2be1b69d31504ebf7b89fa3c648a1a44ba9fd
+Network=content.network
+ReadOnly=true
+DropCapability=ALL
+NoNewPrivileges=true
+# The renderers are few (config.json: one at scale 1, two at scale 2); home-server asks for four tiles at a time.
+Memory=1g
+Tmpfs=/tmp
+SecurityLabelDisable=true
+# The image watches its files by polling: nothing on this disk changes while it runs.
+Environment=CHOKIDAR_USEPOLLING=0
+# Atlas's folder of the content disk, read only.
+Volume=/var/mnt/content/atlas:/data:ro,rslave
+Exec=--config /data/config.json --port 8080
+
+[Service]
+Restart=on-failure
+RestartSec=10
+# The first start pulls the image (282 MB).
+TimeoutStartSec=600

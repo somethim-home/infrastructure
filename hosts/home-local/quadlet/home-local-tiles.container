@@ -1,0 +1,25 @@
+# LOCAL TEST COPY of hosts/home/quadlet/home-tiles.container: tileserver-gl for Atlas, reading the laptop's content
+# folder (the sample extract, `scripts/deploy-home-local.sh --content-samples`), over the internal home-local-content
+# network. Started by home-local-content.target.
+[Unit]
+Description=tileserver-gl (Atlas, laptop test)
+PartOf=home-local-content.target
+
+[Container]
+ContainerName=home-local-tiles
+Image=docker.io/maptiler/tileserver-gl@sha256:61f07d911df3abb4f79bcc0fe9d2be1b69d31504ebf7b89fa3c648a1a44ba9fd
+Network=home-local-content.network
+ReadOnly=true
+DropCapability=ALL
+NoNewPrivileges=true
+Memory=1g
+Tmpfs=/tmp
+SecurityLabelDisable=true
+Environment=CHOKIDAR_USEPOLLING=0
+Volume=%h/.local/share/home-server/content/atlas:/data:ro,rslave
+Exec=--config /data/config.json --port 8080
+
+[Service]
+Restart=on-failure
+RestartSec=10
+TimeoutStartSec=600

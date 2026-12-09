@@ -70,6 +70,11 @@ Environment=HOME_CONTENT_ROOT=/content
 # somethim/hearth without .zim. With the disk gone, Study answers content_offline; kiwix-serve is not asked.
 Environment=HOME_STUDY_KIWIX_URL=http://home-kiwix:8080
 Environment=HOME_STUDY_BOOK=wikipedia_en_all_maxi_2026-08
+# Atlas: tileserver-gl (home-tiles.container), the style it draws and where the map opens. Atlas imports the place
+# names of a new planet build into PostgreSQL by itself (or: home-server content atlas import).
+Environment=HOME_ATLAS_TILES_URL=http://home-tiles:8080
+Environment=HOME_ATLAS_STYLE=hearth
+Environment=HOME_ATLAS_START=41.33,19.82,7
 
 # NVENC through the CDI spec of the NVIDIA Container Toolkit (nvidia.com/gpu=all).
 AddDevice=nvidia.com/gpu=all

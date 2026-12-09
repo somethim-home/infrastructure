@@ -53,6 +53,10 @@ Environment=HOME_CONTENT_ROOT=/content
 # Study: home-local-kiwix.container and the sample's book (deploy/content/study.sample.env without .zim).
 Environment=HOME_STUDY_KIWIX_URL=http://home-local-kiwix:8080
 Environment=HOME_STUDY_BOOK=wikipedia_en_ray-charles_maxi_2026-08
+# Atlas: home-local-tiles.container; the sample is Florence (deploy/content/atlas.sample.env).
+Environment=HOME_ATLAS_TILES_URL=http://home-local-tiles:8080
+Environment=HOME_ATLAS_STYLE=hearth
+Environment=HOME_ATLAS_START=43.767,11.254,13
 
 Secret=home-local-secret-key,type=mount,target=/run/secrets/secret.key,uid=65532,gid=65532,mode=0400
 Secret=home-local-data-key,type=mount,target=/run/secrets/data.key,uid=65532,gid=65532,mode=0400
