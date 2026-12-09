@@ -373,7 +373,11 @@ remote 'systemctl --user enable --now podman.socket' >/dev/null
 remote "systemctl --user $action beszel.service beszel-socket-proxy.service" || die "the monitor hub or its socket proxy did not start (journalctl --user -u beszel -u beszel-socket-proxy)"
 remote "systemctl --user $action beszel-pair.service" || die "beszel-pair failed (journalctl --user -u beszel-pair)"
 remote "systemctl --user $action beszel-agent.service" || die "beszel-agent did not start (journalctl --user -u beszel-agent)"
-remote "systemctl --user $action home-server.service" || die "home-server did not start: if the image pull is denied, podman login ghcr.io on the host (journalctl --user -u home-server)"
+# A new image under the same tag (images move by hand) changes no unit: restart when the running image differs.
+server_action="$action"
+remote "[ \"\$(podman inspect home-server --format '{{.Image}}' 2>/dev/null)\" = \"\$(podman image inspect $(unit_value home-server.container Image) --format '{{.Id}}')\" ]" ||
+  server_action=restart
+remote "systemctl --user $server_action home-server.service" || die "home-server did not start: if the image pull is denied, podman login ghcr.io on the host (journalctl --user -u home-server)"
 remote "systemctl --user $action send-filter.service" || die "send-filter did not start (journalctl --user -u send-filter)"
 remote "systemctl --user $action traefik.service" || die "traefik did not start (journalctl --user -u traefik)"
 if [ -n "$tunnel_id" ]; then
