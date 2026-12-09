@@ -9,5 +9,6 @@ vars.json
 hosts/home/home.env
 hosts/home/vaultwarden.env
 hosts/home/llama.env
+hosts/home/ntfy.env
 hosts/home/secrets/*
 !hosts/home/secrets/.gitkeep

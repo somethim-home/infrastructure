@@ -30,6 +30,7 @@ for the account the Ubuntu installer creates; use yours.
 | [The entry point](#the-entry-point) | Traefik, the names, the DNS records and the Cloudflare token |
 | [Testing on the laptop](#testing-on-the-laptop) | the laptop, until the home host is reinstalled |
 | [Password vault](#password-vault) | the home server (a test copy on the laptop), your devices |
+| [Push to phones](#push-to-phones) | the home server, the family's phones |
 | [Local language model (llama.cpp)](#local-language-model-llamacpp) | the home server |
 | [Server monitor](#server-monitor) | the home server, your browser |
 | [Snowflake proxy](#snowflake-proxy) | the home server |
@@ -380,6 +381,23 @@ Later, the move is a deploy: `scripts/deploy-home.sh` to the real host.
 - **Content (Study, Atlas, Learning):** the laptop has no content disk. The content root is `~/.local/share/home-server/content`.
 - **Content samples:** `scripts/deploy-home-local.sh --content-samples` downloads small samples and starts `home-local-content.target`.
 - **Disk not connected:** to test this state, rename `~/.local/share/home-server/content/.hearth-content`. Rename it back to connect again.
+
+### Push to phones
+
+Hearth's phones get a wake-up from ntfy (UnifiedPush) when a notification arrives: `hosts/home/quadlet/ntfy.container`,
+at `https://push.<domain>` through Traefik, on the tailnet only. The wake-up is `{"unread":N}` and nothing else; the
+phone fetches the notification from home-server over TLS.
+
+1. Copy `hosts/home/ntfy.env.example` to `hosts/home/ntfy.env`. Set `NTFY_BASE_URL`. Set `HOME_PUSH_URL` in
+   `home.env` to the same address, and `HOME_PUSH_INTERNAL_URL=http://ntfy:8080`.
+2. For each person with a phone, make an account: `podman run --rm docker.io/binwiederhier/ntfy user hash` gives the
+   bcrypt hash of a password. Add `name:hash:user` to `NTFY_AUTH_USERS` and `name:up*:read-only` to
+   `NTFY_AUTH_ACCESS` (after `*:up*:write-only`).
+3. Run `scripts/deploy-home.sh`. It starts ntfy, adds the DNS record and checks `https://push.<domain>/v1/health`.
+4. On the phone: install the ntfy app, add the server `https://push.<domain>` with the account of step 2, and choose
+   ntfy as the UnifiedPush distributor. Hearth registers its endpoint with home-server.
+
+home-server keeps only endpoints under `HOME_PUSH_URL`, so it never posts to an address a phone made up.
 
 ### Password vault
 

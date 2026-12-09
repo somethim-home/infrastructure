@@ -247,12 +247,12 @@ if [ -x "$gen" ]; then
   mkdir "$work/units/traefik.container.d" && sed 's/TAILNET_IP/100.64.0.1/' "$t/publish.conf" >"$work/units/traefik.container.d/publish.conf"
   QUADLET_UNIT_DIRS="$work/units" "$gen" --user --dryrun >"$work/q.log" 2>&1 || { cat "$work/q.log"; fail "Quadlet rejects the units"; }
   ! grep -q '^quadlet-generator.*\(Warning\|Error\)' "$work/q.log" || { cat "$work/q.log"; fail "Quadlet warns about the units"; }
-  for s in home-server postgres valkey postgres-backup vaultwarden traefik send-filter cloudflared llama-server llama-model snowflake beszel beszel-pair beszel-agent beszel-socket-proxy home-content-fetch@; do grep -q -- "---$s.service---" "$work/q.log" || fail "no $s.service generated"; done
+  for s in home-server postgres valkey postgres-backup vaultwarden traefik send-filter cloudflared llama-server llama-model snowflake beszel beszel-pair beszel-agent beszel-socket-proxy home-content-fetch@ ntfy; do grep -q -- "---$s.service---" "$work/q.log" || fail "no $s.service generated"; done
   grep -q 'HOME_TMDB_READ_TOKEN_FILE' "$work/q.log" || fail "the TMDB drop-in did not merge"
   grep -q -- '--publish 100.64.0.1:443:8443' "$work/q.log" || fail "Traefik's publish drop-in did not merge"
   grep -qF -- '--env "POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256\x20--data-checksums"' "$work/q.log" || fail "Postgres initdb loses --data-checksums (quote the Environment= value)"
   [ "$(grep -c -- '--publish' "$work/q.log")" = 1 ] || fail "a service besides traefik publishes a port"
-  ok "Quadlet generates the sixteen services; only traefik publishes"
+  ok "Quadlet generates the seventeen services; only traefik publishes"
 else
   echo "skip Quadlet dry run: $gen is not installed"
 fi
@@ -267,6 +267,7 @@ cp -r "$root/hosts/home/llama" "$work/r/hosts/home/llama"
 sed -e 's/example-tailnet/mytailnet/' -e 's/example\.com/mydomain.org/' "$root/hosts/home/home.env.example" >"$work/r/hosts/home/home.env"
 cp "$root/hosts/home/vaultwarden.env.example" "$work/r/hosts/home/vaultwarden.env"
 cp "$root/hosts/home/llama.env.example" "$work/r/hosts/home/llama.env"
+sed 's/example\.com/mydomain.org/' "$root/hosts/home/ntfy.env.example" >"$work/r/hosts/home/ntfy.env"
 if bash "$work/r/scripts/deploy-home.sh" --check >/dev/null 2>&1; then fail "--check passed without secrets"; fi
 printf 'smtp-pass-123456' >"$work/r/hosts/home/secrets/smtp-password"
 printf 'cf-token-throwaway-123456' >"$work/r/hosts/home/secrets/cloudflare-dns-token"

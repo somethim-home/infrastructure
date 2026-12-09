@@ -101,6 +101,7 @@ fi
 grep -q 'example\.com\|example-tailnet' "$host_dir/home.env" && die "hosts/home/home.env still holds example values"
 [ -f "$host_dir/vaultwarden.env" ] || die "hosts/home/vaultwarden.env is missing (copy vaultwarden.env.example)"
 [ -f "$host_dir/llama.env" ] || die "hosts/home/llama.env is missing (copy llama.env.example)"
+[ -f "$host_dir/ntfy.env" ] || die "hosts/home/ntfy.env is missing (copy ntfy.env.example)"
 # The app names, each set once: Home's public origin and the vault's DOMAIN. Traefik routes them, the DNS step
 # points them at the host.
 setting() { sed -n "s/^$2=//p" "$host_dir/$1" | tail -n 1; }
@@ -108,6 +109,9 @@ host_of() { local u="${1#https://}"; u="${u%%/*}"; printf '%s' "${u%%:*}"; } # h
 home_origin="$(setting home.env HOME_PUBLIC_ORIGIN)"
 vault_origin="$(setting vaultwarden.env DOMAIN)"
 send_origin="$(setting vaultwarden.env SEND_ORIGIN)" # the public Send page (RUNBOOK.md, "Sharing from the vault (Send)")
+push_origin="$(setting ntfy.env NTFY_BASE_URL)" # push to phones (RUNBOOK.md, "Push to phones")
+[[ "$push_origin" =~ ^https://[a-z0-9.-]+$ ]] || die "NTFY_BASE_URL in hosts/home/ntfy.env must be https://<name> (ntfy.env.example)"
+[ "$(setting home.env HOME_PUSH_URL)" = "$push_origin" ] || die "HOME_PUSH_URL in hosts/home/home.env must be NTFY_BASE_URL of ntfy.env"
 case "$home_origin" in https://?*) ;; *) die "HOME_PUBLIC_ORIGIN in hosts/home/home.env must be https://<name>" ;; esac
 case "$vault_origin" in https://?*) ;; *) die "DOMAIN in hosts/home/vaultwarden.env must be https://<name>" ;; esac
 # The vault's mail (vaultwarden.container): the sender, an address of the owner's domain.
@@ -116,9 +120,11 @@ case "$vault_origin" in https://?*) ;; *) die "DOMAIN in hosts/home/vaultwarden.
 home_host="$(host_of "$home_origin")"
 vault_host="$(host_of "$vault_origin")"
 send_host="$(host_of "$send_origin")"
+push_host="$(host_of "$push_origin")"
 [ "$home_host" != "$vault_host" ] || die "Home and the vault need two different names (HOME_PUBLIC_ORIGIN, DOMAIN)"
 [ "$send_host" != "$vault_host" ] && [ "$send_host" != "$home_host" ] || die "the public Send page needs a name of its own (SEND_ORIGIN)"
-case "$home_host$vault_host$send_host" in *.ts.net*) die "the app names are tailnet names; they are names under your domain now (RUNBOOK.md, \"The entry point\")" ;; esac
+case "$push_host" in "$home_host" | "$vault_host" | "$send_host") die "the push server needs a name of its own (NTFY_BASE_URL)" ;; esac
+case "$home_host$vault_host$send_host$push_host" in *.ts.net*) die "the app names are tailnet names; they are names under your domain now (RUNBOOK.md, \"The entry point\")" ;; esac
 # The language model: home-server finds llama-server at HOME_LLM_URL; llama-server listens on LLAMA_ARG_PORT. One
 # port, set in both. The container name, the network, the volume's path and the curl image come from the units.
 unit_value() { sed -n "s/^$2=//p" "$host_dir/quadlet/$1" | head -n 1; } # unit_value <unit file> <key>
@@ -317,7 +323,7 @@ else
 fi
 
 log "units and settings"
-units_hash="$(cd "$host_dir" && { cat quadlet/* systemd/* traefik/* send-filter/* beszel/* llama/* home.env vaultwarden.env llama.env quadlet-optional/tmdb.conf; echo "$tailnet_ip"; } | sha256sum | cut -d' ' -f1)"
+units_hash="$(cd "$host_dir" && { cat quadlet/* systemd/* traefik/* send-filter/* beszel/* llama/* home.env vaultwarden.env llama.env ntfy.env quadlet-optional/tmdb.conf; echo "$tailnet_ip"; } | sha256sum | cut -d' ' -f1)"
 note units "$units_hash"
 if [ "$(old units)" != "$units_hash" ]; then changed=1; fi
 # The language model restarts only when its own files change: a restart loads 15 GB again.
@@ -339,6 +345,7 @@ sed "s/$tailnet_ip_mark/$tailnet_ip/" "$publish_conf" | remote 'cat > ~/.config/
 remote 'cat > ~/.config/home/home.env && chmod 600 ~/.config/home/home.env' <"$host_dir/home.env"
 remote 'cat > ~/.config/home/vaultwarden.env && chmod 600 ~/.config/home/vaultwarden.env' <"$host_dir/vaultwarden.env"
 remote 'cat > ~/.config/home/llama.env && chmod 600 ~/.config/home/llama.env' <"$host_dir/llama.env"
+remote 'cat > ~/.config/home/ntfy.env && chmod 600 ~/.config/home/ntfy.env' <"$host_dir/ntfy.env"
 beszel_env | remote 'cat > ~/.config/home/beszel.env && chmod 600 ~/.config/home/beszel.env'
 (cd "$host_dir/beszel" && tar -c pair.sh) | remote 'tar -x -C ~/.config/home/beszel --no-same-owner'
 (cd "$host_dir/llama" && tar -c download.sh) | remote 'tar -x -C ~/.config/home/llama --no-same-owner'
@@ -353,6 +360,7 @@ action=start
 # Dependencies first; the backup is a timer.
 remote "systemctl --user $action postgres.service valkey.service" || die "postgres or valkey did not start (journalctl --user -u postgres)"
 remote "systemctl --user $action vaultwarden.service" || die "vaultwarden did not start (journalctl --user -u vaultwarden)"
+remote "systemctl --user $action ntfy.service" || die "ntfy did not start (journalctl --user -u ntfy)"
 # The model download first (15 GB the first time): queued, then watched, with the size so far every 30 seconds. Its
 # unit's TimeoutStartSec limits the wait. A restart of llama-model also restarts a running llama-server (Requires=), so
 # llama-server then only needs `start`, which waits for that restart and its health.
@@ -409,7 +417,7 @@ dns_record() { # dns_record <name> <type> <content> <proxied: true|false> <comme
   fi
 }
 log "DNS"
-for name in "$home_host" "$vault_host"; do
+for name in "$home_host" "$vault_host" "$push_host"; do
   dns_record "$name" A "$tailnet_ip" false "tailnet only: Traefik on the home server (scripts/deploy-home.sh)"
 done
 if [ -n "$tunnel_id" ]; then
@@ -426,6 +434,7 @@ done
 remote 'podman exec postgres pg_isready -U home -d home' >/dev/null || die "postgres is not ready"
 remote 'podman healthcheck run valkey' >/dev/null || die "valkey is not healthy"
 remote 'podman healthcheck run vaultwarden' >/dev/null || die "vaultwarden is not healthy (journalctl --user -u vaultwarden)"
+remote 'podman healthcheck run ntfy' >/dev/null || die "ntfy is not healthy (journalctl --user -u ntfy)"
 remote 'podman healthcheck run traefik' >/dev/null || die "traefik is not healthy (journalctl --user -u traefik)"
 remote "podman healthcheck run $llama_name" >/dev/null || die "llama-server is not healthy (journalctl --user -u llama-server)"
 # As home-server sees it: a throwaway curl container on the llama network asks HOME_LLM_URL for /health and one token.
@@ -458,6 +467,7 @@ wait_through_traefik() { # wait_through_traefik <name> <path>
 }
 wait_through_traefik "$home_host" /healthz
 wait_through_traefik "$vault_host" /alive
+wait_through_traefik "$push_host" /v1/health
 # The monitor is behind Home's sign-in (dynamic.yml, monitor-auth): without a session the hub's health answers 401, and
 # a browser's page goes to Home's sign-in (303). The hub's own health is its container's health check above.
 code_through_traefik() { # code_through_traefik <name> <path> [accept]: the HTTP status

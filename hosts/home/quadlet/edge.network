@@ -1,4 +1,4 @@
-# The entry network: traefik and the apps it routes to (home-server, vaultwarden). Internal: no route out of it and
+# The entry network: traefik and the apps it routes to (home-server, vaultwarden, ntfy). Internal: no route out of it and
 # nothing published from it. Traefik's port on the tailnet address is the only way in (RUNBOOK.md, "The entry point").
 [Network]
 NetworkName=edge

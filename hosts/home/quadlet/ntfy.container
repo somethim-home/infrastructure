@@ -1,0 +1,54 @@
+# ntfy: the push server of Hearth's phones (UnifiedPush). Publishes no port and has no route out: on the internal
+# `edge` network, where Traefik serves it as https://push.<domain> (NTFY_BASE_URL in ~/.config/home/ntfy.env,
+# hosts/home/ntfy.env, not committed) and where home-server posts its wake-ups to http://ntfy:8080 (HOME_PUSH_INTERNAL_URL).
+# A wake-up carries a count only ({"unread":N}); the phone fetches the rest from home-server over TLS.
+# Auth: nobody reads or writes without an account, except the anonymous write to `up*` topics that UnifiedPush needs
+# (a topic's random name is its secret). The family's phones sign in to it with the accounts of NTFY_AUTH_USERS
+# (ntfy.env). No sign-up, no web app, no attachments, no upstream (iOS) relay. RUNBOOK.md, "Push to phones".
+# 2.38.3, pinned by the multi-arch index digest; move it by hand.
+[Unit]
+Description=ntfy (push to phones, UnifiedPush)
+Wants=network-online.target
+After=network-online.target
+
+[Container]
+ContainerName=ntfy
+Image=docker.io/binwiederhier/ntfy:v2.38.3@sha256:874299b207a9815e7a0cf551b3a094241db7604fa2d274bbd86f569154b6ea51
+Exec=serve
+Network=edge.network
+User=65532:65532
+ReadOnly=true
+DropCapability=ALL
+NoNewPrivileges=true
+Memory=128m
+Environment=GOMEMLIMIT=96MiB
+Tmpfs=/tmp
+# :U: the volume belongs to the container's user (65532), which cannot bind port 80 or write a root-owned folder.
+Volume=ntfy-data.volume:/var/lib/ntfy:U
+# NTFY_BASE_URL, NTFY_AUTH_USERS (username:bcrypt-hash:user, one per phone's person) and NTFY_AUTH_ACCESS.
+EnvironmentFile=%h/.config/home/ntfy.env
+Environment=NTFY_LISTEN_HTTP=:8080
+Environment=NTFY_BEHIND_PROXY=true
+Environment=NTFY_CACHE_FILE=/var/lib/ntfy/cache.db
+Environment=NTFY_CACHE_DURATION=12h
+Environment=NTFY_AUTH_FILE=/var/lib/ntfy/user.db
+Environment=NTFY_AUTH_DEFAULT_ACCESS=deny-all
+# NTFY_AUTH_ACCESS (ntfy.env): anyone may post to an up* topic (UnifiedPush; home-server does, without an account),
+# and only the family's accounts read them.
+Environment=NTFY_ENABLE_LOGIN=true
+Environment=NTFY_ENABLE_SIGNUP=false
+Environment=NTFY_WEB_ROOT=disable
+Environment=NTFY_VISITOR_REQUEST_LIMIT_BURST=60
+HealthCmd=["wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/v1/health"]
+HealthInterval=30s
+HealthTimeout=5s
+HealthStartPeriod=10s
+HealthRetries=3
+Notify=healthy
+
+[Service]
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

@@ -3,6 +3,7 @@
 # own settings in Traefik's environment (traefik.container), so each is set once, in the ignored files:
 #   HOME_PUBLIC_ORIGIN (hosts/home/home.env)        -> home-server
 #   DOMAIN             (hosts/home/vaultwarden.env)  -> vaultwarden
+#   NTFY_BASE_URL      (hosts/home/ntfy.env)         -> ntfy (push to phones)
 #   SEND_ORIGIN        (hosts/home/vaultwarden.env)  -> the public Send page (entry point `share`)
 # and the monitor is a path of Home's name: HOME_MONITOR_PATH (home.env) -> beszel, at HOME_MONITOR_HUB_URL, behind
 # Home's sign-in (the owner only; middleware monitor-auth).
@@ -18,6 +19,11 @@ http:
       rule: "Host(`{{ (urlParse (env "DOMAIN")).hostname }}`)"
       entryPoints: [websecure]
       service: vaultwarden
+    # The push server: the phones' ntfy app holds a connection here; ntfy's own accounts guard it (ntfy.container).
+    push:
+      rule: "Host(`{{ (urlParse (env "NTFY_BASE_URL")).hostname }}`)"
+      entryPoints: [websecure]
+      service: ntfy
     # Home's name and the path: the longer rule wins over `home`. The hub's pages know the path (BESZEL_HUB_APP_URL);
     # the hub itself serves from /, so the path is stripped. Two locks: Home's sign-in first (monitor-auth: the owner
     # only), then Beszel's own login.
@@ -132,6 +138,10 @@ http:
       loadBalancer:
         servers:
           - url: "http://vaultwarden:80"
+    ntfy:
+      loadBalancer:
+        servers:
+          - url: "http://ntfy:8080"
     # The filter of the Send page's token and file requests (send-filter.container, on the edge network).
     send-filter:
       loadBalancer:

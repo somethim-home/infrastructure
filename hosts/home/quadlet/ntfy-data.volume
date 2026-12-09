@@ -1,0 +1,4 @@
+# ntfy's accounts (user.db) and the messages not yet fetched (cache.db, 12 hours). Nothing in it needs a backup: the
+# accounts come from ntfy.env, and a lost wake-up only means the phone fetches at its next start.
+[Volume]
+VolumeName=ntfy-data
