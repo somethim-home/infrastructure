@@ -53,9 +53,9 @@ while [ $# -gt 0 ]; do
     --check) check=1 ;;
     --force-keys) force_keys=1 ;;
     --verify-sources | --content)
-      place="$content_all"
+      flag="$1" place="$content_all"
       if [[ -n "${2:-}" && " ${content_places[*]} $content_all " == *" $2 "* ]]; then place="$2"; shift; fi
-      if [ "$1" = --verify-sources ]; then verify_place="$place"; else fetch_place="$place"; fi ;;
+      if [ "$flag" = --verify-sources ]; then verify_place="$place"; else fetch_place="$place"; fi ;;
     *) echo "$usage" >&2; exit 64 ;;
   esac
   shift
