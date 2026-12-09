@@ -75,6 +75,9 @@ Environment=HOME_STUDY_BOOK=wikipedia_en_all_maxi_2026-08
 Environment=HOME_ATLAS_TILES_URL=http://home-tiles:8080
 Environment=HOME_ATLAS_STYLE=hearth
 Environment=HOME_ATLAS_START=41.33,19.82,7
+# Learning: the Khan Academy topics of deploy/content/learning-topics.toml in somethim/hearth. Its tree and exercises
+# are in PostgreSQL (after `home-server content learning import`), their pictures in /data; only the videos need the disk.
+Environment=HOME_LEARNING=1
 
 # NVENC through the CDI spec of the NVIDIA Container Toolkit (nvidia.com/gpu=all).
 AddDevice=nvidia.com/gpu=all

@@ -802,6 +802,13 @@ ssh core@home journalctl --user -fu home-content-fetch@all   # the progress
 The download stops at once when the report is missing, older than 24 hours, or for other pins.
 It also stops when the disk has no marker. A change of a pin or of the topic list needs a new check.
 
+After the download of Learning, import it into PostgreSQL. The import reads the disk and writes the topic tree,
+the exercises and their pictures. It replaces the old tree and keeps the progress of each person.
+
+```bash
+ssh core@home podman exec home-server /home-server content learning import   # prints the report
+```
+
 #### Move to the 5 TB disk
 
 Only the UUID changes. Do these steps on the server (`ssh core@home`), then on the laptop.
