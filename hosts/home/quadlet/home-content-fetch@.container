@@ -31,3 +31,5 @@ Exec=content %i fetch
 Type=oneshot
 # About 290 GB for all: a day or more on a slow line.
 TimeoutStartSec=72h
+# New content on the disk: the places' servers (kiwix, tiles) start again on it (one that gave up while the disk was empty too).
+ExecStartPost=/usr/bin/systemctl --user restart home-content.target
