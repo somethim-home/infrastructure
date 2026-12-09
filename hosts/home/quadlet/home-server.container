@@ -66,6 +66,10 @@ Environment=HOME_FILES_UPLOADS=/file-uploads
 # container's start shows inside it, so the server sees the disk come and go (the marker, .hearth-content).
 Volume=/var/mnt/content:/content:ro,rslave
 Environment=HOME_CONTENT_ROOT=/content
+# Study: kiwix-serve (home-kiwix.container) and the book it serves, the ZIM of deploy/content/study.env in
+# somethim/hearth without .zim. With the disk gone, Study answers content_offline; kiwix-serve is not asked.
+Environment=HOME_STUDY_KIWIX_URL=http://home-kiwix:8080
+Environment=HOME_STUDY_BOOK=wikipedia_en_all_maxi_2026-08
 
 # NVENC through the CDI spec of the NVIDIA Container Toolkit (nvidia.com/gpu=all).
 AddDevice=nvidia.com/gpu=all

@@ -1,0 +1,34 @@
+# kiwix-serve for Study (plan docs/plans/places.md 6.2 in somethim/hearth): serves the Wikipedia ZIM on the content disk
+# to home-server only, over the internal content network. It publishes no port and has no route out. Started and
+# stopped with the disk by home-content.target (systemd/home-content.target), not at boot.
+[Unit]
+Description=kiwix-serve (Study: Wikipedia offline)
+# Stops with the disk: hearth-content-online.service stops home-content.target when the disk goes.
+PartOf=home-content.target
+
+[Quadlet]
+# Wants, not Requires, for the mount of the disk's folder (as home-server.container).
+SetMountsDependency=Wants
+
+[Container]
+ContainerName=home-kiwix
+# kiwix-serve 3.8.2, pinned by digest (amd64, 26 MB). The book's name is the ZIM's file name without .zim
+# (HOME_STUDY_BOOK in home-server.container).
+Image=ghcr.io/kiwix/kiwix-serve@sha256:e478554a9920412eeb5ce1d73f24e4b28445ebed233187cdd03c623c32be46a5
+Network=content.network
+ReadOnly=true
+DropCapability=ALL
+NoNewPrivileges=true
+# The ZIM is read with mmap: the page cache holds what is read, not this limit.
+Memory=512m
+Tmpfs=/tmp
+SecurityLabelDisable=true
+# Study's folder of the content disk, read only. kiwix-serve serves every *.zim in it.
+Volume=/var/mnt/content/study:/data:ro,rslave
+Exec=--threads 2 --nolibrarybutton *.zim
+
+[Service]
+Restart=on-failure
+RestartSec=10
+# The first start pulls the image.
+TimeoutStartSec=300

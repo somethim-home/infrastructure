@@ -1,0 +1,24 @@
+# LOCAL TEST COPY of hosts/home/quadlet/home-kiwix.container: kiwix-serve for Study, reading the laptop's content
+# folder (the sample ZIM, `scripts/deploy-home-local.sh --content-samples`), over the internal home-local-content
+# network. Started by home-local-content.target.
+[Unit]
+Description=kiwix-serve (Study, laptop test)
+PartOf=home-local-content.target
+
+[Container]
+ContainerName=home-local-kiwix
+Image=ghcr.io/kiwix/kiwix-serve@sha256:e478554a9920412eeb5ce1d73f24e4b28445ebed233187cdd03c623c32be46a5
+Network=home-local-content.network
+ReadOnly=true
+DropCapability=ALL
+NoNewPrivileges=true
+Memory=512m
+Tmpfs=/tmp
+SecurityLabelDisable=true
+Volume=%h/.local/share/home-server/content/study:/data:ro,rslave
+Exec=--threads 2 --nolibrarybutton *.zim
+
+[Service]
+Restart=on-failure
+RestartSec=10
+TimeoutStartSec=300
