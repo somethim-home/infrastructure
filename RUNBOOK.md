@@ -213,8 +213,8 @@ sudo firewall-cmd --permanent --zone=tailnet --add-interface=tailscale0 --add-se
 sudo firewall-cmd --reload
 
 # The media folders: the user must own what Home writes (films it adds, the books library, the dumps).
-sudo mkdir -p /var/srv/media/{movies,shows,home-books,photo-uploads,files,archive/Photos/All,archive/Drive,backups/postgres}
-sudo chown -R $USER: /var/srv/media/{movies,shows,home-books,photo-uploads,files,archive,backups}
+sudo mkdir -p /var/srv/media/{movies,shows,home-books,photo-uploads,files,Photos/All,Drive,backups/postgres}
+sudo chown -R $USER: /var/srv/media/{movies,shows,home-books,photo-uploads,files,Photos,Drive,backups}
 ```
 
 The sysctl file is the only root step for the entry point. You can also put it in the ignition

@@ -52,10 +52,10 @@ Volume=/var/srv/media/shows:/media/series:ro
 Volume=/var/srv/media/home-books:/books
 # The Calibre library copied from the backup disk, read in place (Medley's Books shelf).
 Volume=/var/srv/media/books:/shelf:ro
-# Photos and Files (view only): the archive's Photos/All and Drive, read in place and read only;
-# uploads from Medley go to folders of their own, never into the archive.
-Volume=/var/srv/media/archive/Photos/All:/photos:ro
-Volume=/var/srv/media/archive/Drive:/drive:ro
+# Photos and Files (view only): Photos/All and Drive, copied from the backup disk, read in place and
+# read only; uploads from Medley go to folders of their own, never into them.
+Volume=/var/srv/media/Photos/All:/photos:ro
+Volume=/var/srv/media/Drive:/drive:ro
 Volume=/var/srv/media/photo-uploads:/photo-uploads
 Volume=/var/srv/media/files:/file-uploads
 Environment=HOME_PHOTOS_ROOT=/photos
