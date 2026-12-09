@@ -729,6 +729,43 @@ Its address is `https://home.arbikullakshi.com/monitor`, through Traefik, on the
 - **Media disk:** the agent sees the empty folder `/var/srv/media/.beszel`, read-only. That gives the size of the disk.
 - **Pairing:** `beszel-pair` runs one time after the hub starts. It gives the agent token to the hub and the hub key to the agent.
 
+### Hearth's host helper
+
+Admin → Server in Hearth shows the state and the logs of each Hearth unit. The owner can restart, stop and start these
+units. `home-server` has no access to Podman or to systemd. A small helper on the host does these tasks for it.
+
+- **Parts:** the script `hosts/home/ops/hearth-ops`, the socket `hearth-ops.socket` and the service `hearth-ops@.service`.
+- **On the host:** the deploy copies the script to `~/.local/libexec/hearth-ops` and the units to `~/.config/systemd/user`.
+- **Start:** the deploy enables and starts `hearth-ops.socket` before `home-server`. Each connection starts one instance.
+- **Socket:** `/run/user/<uid>/hearth-ops/ops.sock`. Only `home-server` mounts its folder, at `/run/hearth-ops`.
+- **Other users:** `/run/user/<uid>` has mode 0700. Other users of the host cannot get to the socket.
+- **Commands:** `status`, `restart`, `stop`, `start` and `logs`, each with one unit. The helper accepts no other text.
+- **Units:** `home-server`, `llama-server`, `llama-model`, `home-kiwix`, `home-tiles`, `home-content-fetch@<place>`,
+  `postgres`, `valkey`, `vaultwarden`, `traefik` and `beszel`. The list is in the script.
+- **Other units:** the helper refuses all other names, for example `freehire-private-*`. It writes each refusal to its log.
+- **Shell:** the helper never gives the request to a shell. It gives the unit name to `systemctl` or `journalctl` as one argument.
+- **Limit:** one restart or stop of a unit each 30 seconds. Start has no limit.
+- **Logs:** the last 1000 lines of the journal of the unit. A followed log stops when Hearth closes the page.
+- **Maximum time:** one connection stays open for one hour at most (`RuntimeMaxSec`).
+- **In Hearth:** the containers of other people (the "Other" group) show CPU and memory only. They have no logs and no buttons.
+
+**Owner action.** Do these steps after the first deploy with the helper:
+
+```sh
+ssh core@home 'systemctl --user status hearth-ops.socket'            # 1. Make sure that the socket is active.
+ssh core@home 'echo "status home-server" | nc -U /run/user/$(id -u)/hearth-ops/ops.sock'
+                                                                     # 2. Make sure that the first line is "ok".
+ssh core@home 'echo "status snowflake" | nc -U /run/user/$(id -u)/hearth-ops/ops.sock'
+                                                                     # 3. Make sure that the answer is "error not_allowed".
+ssh core@home 'journalctl --user -t hearth-ops -n 20'               # 4. Read the log of the helper (refusals, actions).
+```
+
+**Caution.** When you stop `home-server` from Hearth, Hearth cannot start it again. Start it on the host:
+`ssh core@home 'systemctl --user start home-server'`.
+
+**Recovery.** If Admin → Server says that the helper does not answer, restart the socket:
+`ssh core@home 'systemctl --user restart hearth-ops.socket'`.
+
 ### Snowflake proxy
 
 The Snowflake proxy helps people in censored countries connect to Tor. Any Snowflake user can get your proxy. It

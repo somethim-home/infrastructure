@@ -121,6 +121,9 @@ grep -hq '^Image=docker.io/library/traefik:v3[.0-9]*@sha256:[0-9a-f]\{64\}$' "$q
 ! grep -v '^ *#' "$t/traefik.yml" | grep -Eq '^(api|accessLog):|dashboard|insecure|docker|podman' || fail "Traefik has its API, dashboard, access log or a container provider on"
 # A container socket: only Beszel's read-only proxy mounts one (checked below).
 [ "$(grep -l '^Volume=.*\(podman\|docker\)\.sock' "$q"/*.container | xargs -n1 basename)" = "beszel-socket-proxy.container" ] || fail "a unit besides beszel-socket-proxy mounts a container socket"
+# Hearth's host helper: only home-server reaches its socket (RUNBOOK.md, "Hearth's host helper").
+[ "$(grep -l '^Volume=%t/hearth-ops:' "$q"/*.container | xargs -n1 basename)" = "home-server.container" ] || fail "a unit besides home-server mounts Hearth's host helper"
+grep -q '^ListenStream=%t/hearth-ops/' "$root/hosts/home/systemd/hearth-ops.socket" || fail "the helper's socket is not in the folder home-server mounts"
 grep -q 'sec@file' "$t/traefik.yml" || fail "the sec headers middleware is not on the entry point"
 grep -q 'contentTypeNosniff: true' "$t/dynamic.yml" || fail "the sec middleware does not stop MIME sniffing"
 grep -q 'env "HOME_PUBLIC_ORIGIN"' "$t/dynamic.yml" || fail "dynamic.yml does not take Home's name from HOME_PUBLIC_ORIGIN"

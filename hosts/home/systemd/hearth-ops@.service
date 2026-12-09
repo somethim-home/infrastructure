@@ -1,0 +1,16 @@
+# One request to Hearth's host helper (hearth-ops.socket): the script reads one line from the connection and answers on it.
+[Unit]
+Description=Hearth's host helper (one request)
+CollectMode=inactive-or-failed
+
+[Service]
+ExecStart=%h/.local/libexec/hearth-ops
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+SyslogIdentifier=hearth-ops
+# A followed log ends when home-server closes the connection; this bounds one that is never closed.
+RuntimeMaxSec=1h
+TimeoutStopSec=5
+UMask=0077
+NoNewPrivileges=yes

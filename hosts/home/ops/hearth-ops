@@ -1,0 +1,107 @@
+#!/usr/bin/bash
+# hearth-ops: Hearth's host helper (RUNBOOK.md, "Hearth's host helper"). hearth-ops.socket (Accept=yes) starts one
+# instance per connection, with the connection as stdin and stdout. home-server is the only client: the socket's folder
+# (%t/hearth-ops) is mounted into its container alone.
+#
+# One request line, at most 128 bytes:
+#
+#   status <unit>                 ok, then ActiveState=, SubState=, StateChangeTimestamp=@<unix>, Image= lines
+#   restart|stop|start <unit>     ok when systemd took the job (--no-block); restart and stop: one per unit per 30 s
+#   logs <unit> [<since>] [follow] ok, then the unit's journal (the last 1000 lines, since <since> Unix seconds),
+#                                 followed while follow is given; journalctl ends when the client closes the connection
+#
+# or the answer is one line "error <code>": bad_request, not_allowed, rate_limited, failed. <unit> is one of UNITS, or
+# home-content-fetch@<place>, never anything else (a friend's containers, freehire-private-*, any other name): those are
+# refused and logged. Nothing from the request reaches a shell; the unit is passed to systemctl and journalctl as one
+# argument after "--" or "-u", and only once it matched the list exactly.
+set -uo pipefail
+export LC_ALL=C
+
+# Stand-ins for the tests (ci/hearth-ops.sh); the units set none of them.
+systemctl="${HEARTH_OPS_SYSTEMCTL:-/usr/bin/systemctl}"
+journalctl="${HEARTH_OPS_JOURNALCTL:-/usr/bin/journalctl}"
+state_dir="${HEARTH_OPS_STATE:-${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/hearth-ops-state}"
+quadlets="${HEARTH_OPS_QUADLETS:-$HOME/.config/containers/systemd}"
+
+# Hearth's own units (hosts/home/quadlet/*.container); nothing else is ever acted on.
+readonly units=(home-server llama-server llama-model home-kiwix home-tiles postgres valkey vaultwarden traefik beszel)
+readonly fetch_unit=home-content-fetch # a template: home-content-fetch@<place>
+readonly fetch_places=(study atlas learning all)
+readonly max_request=128
+readonly read_timeout=5
+readonly action_gap=30 # seconds between two restarts or stops of one unit
+readonly log_lines=1000
+readonly unit_re='[a-z][a-z0-9-]{0,40}(@[a-z]{1,16})?'
+readonly action_re="^(status|restart|stop|start) ($unit_re)$"
+readonly logs_re="^logs ($unit_re)( [0-9]{1,12})?( follow)?$"
+
+answer_error() {
+  printf 'error %s\n' "$1"
+  exit 0
+}
+
+# The refused request in the helper's own journal (stderr), quoted, never its whole length.
+refuse() {
+  printf 'hearth-ops: refused (%s) %q\n' "$1" "${request:0:$max_request}" >&2
+  answer_error "$1"
+}
+
+allowed() {
+  local unit="$1" u
+  for u in "${units[@]}"; do [ "$unit" = "$u" ] && return 0; done
+  for u in "${fetch_places[@]}"; do [ "$unit" = "$fetch_unit@$u" ] && return 0; done
+  return 1
+}
+
+# One restart or stop of a unit per action_gap seconds, whoever asks.
+rate_limit() {
+  local unit="$1" now last
+  (umask 077 && mkdir -p "$state_dir") || answer_error failed
+  if ! { exec 9>"$state_dir/lock" && flock -w 5 9; }; then answer_error failed; fi
+  now="${HEARTH_OPS_NOW:-$(date +%s)}"
+  last="$(cat "$state_dir/$unit" 2>/dev/null || echo 0)"
+  [[ "$last" =~ ^[0-9]+$ ]] || last=0
+  if [ $((now - last)) -lt "$action_gap" ]; then
+    printf 'hearth-ops: rate limited %s %s\n' "$2" "$unit" >&2
+    answer_error rate_limited
+  fi
+  printf '%s\n' "$now" >"$state_dir/$unit"
+}
+
+request=""
+IFS= read -r -t "$read_timeout" -n "$max_request" request || [ -n "$request" ] || refuse bad_request
+request="${request%$'\r'}"
+
+if [[ "$request" =~ $action_re ]]; then
+  command="${BASH_REMATCH[1]}" unit="${BASH_REMATCH[2]}"
+  allowed "$unit" || refuse not_allowed
+  case "$command" in
+    status)
+      shown="$("$systemctl" --user show --timestamp=unix -p ActiveState -p SubState -p StateChangeTimestamp -p SourcePath -- "$unit.service")" ||
+        answer_error failed
+      printf 'ok\n%s\n' "$(grep -v '^SourcePath=' <<<"$shown")"
+      source="$(sed -n 's/^SourcePath=//p' <<<"$shown")"
+      # The image is the Quadlet file's Image= line (a stopped container has no image to ask Podman for).
+      if [[ "$source" == "$quadlets"/*.container && -f "$source" ]]; then
+        printf 'Image=%s\n' "$(sed -n 's/^Image=//p' "$source" | head -n 1)"
+      fi
+      ;;
+    restart | stop | start)
+      [ "$command" = start ] || rate_limit "$unit" "$command"
+      printf 'hearth-ops: %s %s\n' "$command" "$unit" >&2
+      "$systemctl" --user --no-block "$command" -- "$unit.service" >/dev/null 2>&1 || answer_error failed
+      printf 'ok\n'
+      ;;
+  esac
+elif [[ "$request" =~ $logs_re ]]; then
+  unit="${BASH_REMATCH[1]}" since="${BASH_REMATCH[3]# }" follow="${BASH_REMATCH[4]}"
+  allowed "$unit" || refuse not_allowed
+  args=(--user --no-pager --output=short-iso --lines="$log_lines" -u "$unit.service")
+  [ -z "$since" ] || args+=(--since="@$since")
+  [ -z "$follow" ] || args+=(--follow)
+  printf 'ok\n'
+  # exec: journalctl itself holds the connection, and --follow ends when the client closes it
+  exec "$journalctl" "${args[@]}"
+else
+  refuse bad_request
+fi

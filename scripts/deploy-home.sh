@@ -43,6 +43,8 @@ content_device_mark=CONTENT_DISK_DEVICE
 content_fetch_unit=home-content-fetch # a template: home-content-fetch@<place>.service
 content_staging=.config/home/content-units # under the user's home on the host, for sudo to install from
 content_download_unit="content-download-network.service" # Quadlet's unit of content-download.network
+ops_script=hearth-ops # Hearth's host helper, in ~/.local/libexec on the host
+ops_socket=hearth-ops.socket
 app_uid=65532 # home-server's user (home-server.container's User=), also home-content-fetch's
 
 init=0 check=0 force_keys=0 verify_place="" fetch_place=""
@@ -317,7 +319,7 @@ else
 fi
 
 log "units and settings"
-units_hash="$(cd "$host_dir" && { cat quadlet/* systemd/* traefik/* send-filter/* beszel/* llama/* home.env vaultwarden.env llama.env quadlet-optional/tmdb.conf; echo "$tailnet_ip"; } | sha256sum | cut -d' ' -f1)"
+units_hash="$(cd "$host_dir" && { cat quadlet/* systemd/* ops/* traefik/* send-filter/* beszel/* llama/* home.env vaultwarden.env llama.env quadlet-optional/tmdb.conf; echo "$tailnet_ip"; } | sha256sum | cut -d' ' -f1)"
 note units "$units_hash"
 if [ "$(old units)" != "$units_hash" ]; then changed=1; fi
 # The language model restarts only when its own files change: a restart loads 15 GB again.
@@ -342,6 +344,8 @@ remote 'cat > ~/.config/home/llama.env && chmod 600 ~/.config/home/llama.env' <"
 beszel_env | remote 'cat > ~/.config/home/beszel.env && chmod 600 ~/.config/home/beszel.env'
 (cd "$host_dir/beszel" && tar -c pair.sh) | remote 'tar -x -C ~/.config/home/beszel --no-same-owner'
 (cd "$host_dir/llama" && tar -c download.sh) | remote 'tar -x -C ~/.config/home/llama --no-same-owner'
+# Hearth's host helper (RUNBOOK.md, "Hearth's host helper"): its script; its units are in systemd/ above.
+remote "mkdir -p ~/.local/libexec && cat > ~/.local/libexec/$ops_script && chmod 755 ~/.local/libexec/$ops_script" <"$host_dir/ops/$ops_script"
 # Ollama is gone (llama-server replaces it): stop it and remove its units and settings, so it does not start again.
 # Its volume ollama-models stays until the owner removes it (RUNBOOK.md, "Local language model (llama.cpp)").
 remote 'systemctl --user stop ollama.service 2>/dev/null; cd ~/.config/containers/systemd && rm -f ollama.container ollama.network ollama-out.network ollama-models.volume ~/.config/home/ollama.env'
@@ -373,6 +377,8 @@ remote 'systemctl --user enable --now podman.socket' >/dev/null
 remote "systemctl --user $action beszel.service beszel-socket-proxy.service" || die "the monitor hub or its socket proxy did not start (journalctl --user -u beszel -u beszel-socket-proxy)"
 remote "systemctl --user $action beszel-pair.service" || die "beszel-pair failed (journalctl --user -u beszel-pair)"
 remote "systemctl --user $action beszel-agent.service" || die "beszel-agent did not start (journalctl --user -u beszel-agent)"
+# Hearth's host helper before home-server, which mounts its socket's folder.
+remote "systemctl --user enable $ops_socket >/dev/null 2>&1 && systemctl --user $action $ops_socket" || die "$ops_socket did not start (journalctl --user -u $ops_socket)"
 # A new image under the same tag (images move by hand) changes no unit: restart when the running image differs.
 server_action="$action"
 remote "[ \"\$(podman inspect home-server --format '{{.Image}}' 2>/dev/null)\" = \"\$(podman image inspect $(unit_value home-server.container Image) --format '{{.Id}}')\" ]" ||

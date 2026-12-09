@@ -4,8 +4,8 @@
 [Unit]
 Description=Home server
 Documentation=https://github.com/somethim-home/home
-Wants=network-online.target postgres.service valkey.service
-After=network-online.target postgres.service valkey.service
+Wants=network-online.target postgres.service valkey.service hearth-ops.socket
+After=network-online.target postgres.service valkey.service hearth-ops.socket
 
 [Quadlet]
 # Wants, not Requires, for the mounts of the host folders: with Requires, systemd stops home-server when the content
@@ -98,6 +98,10 @@ Secret=home-valkey-url,type=env,target=VALKEY_URL
 Secret=beszel-password,type=mount,target=/run/secrets/beszel_password,uid=65532,gid=65532,mode=0400
 Environment=HOME_BESZEL_PASSWORD_FILE=/run/secrets/beszel_password
 EnvironmentFile=%h/.config/home/beszel.env
+# Hearth's host helper (hearth-ops.socket, RUNBOOK.md "Hearth's host helper"): the status, restart, stop, start and logs of
+# Hearth's own units, nothing else. The folder, not the socket, so a socket made again shows inside.
+Volume=%t/hearth-ops:/run/hearth-ops:ro
+Environment=HOME_OPS_SOCKET=/run/hearth-ops/ops.sock
 # Everything else, no secrets (hosts/home/home.env, copied to ~/.config/home/home.env).
 EnvironmentFile=%h/.config/home/home.env
 

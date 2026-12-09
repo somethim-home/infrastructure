@@ -1,0 +1,16 @@
+# Hearth's host helper (RUNBOOK.md, "Hearth's host helper"): each connection starts one hearth-ops@ instance. The socket's
+# folder is mounted into home-server alone (home-server.container); %t (/run/user/<uid>) is the user's own, mode 0700,
+# so no other user of the host reaches it. Mode 0666 lets home-server's user (one of core's sub-UIDs) connect.
+[Unit]
+Description=Hearth's host helper socket (status, actions and logs of Hearth's own units)
+
+[Socket]
+ListenStream=%t/hearth-ops/ops.sock
+SocketMode=0666
+DirectoryMode=0755
+Accept=yes
+# A few log pages and the status at once; more wait.
+MaxConnections=16
+
+[Install]
+WantedBy=sockets.target
