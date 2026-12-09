@@ -1,0 +1,6 @@
+# The services that read the content disk (Kiwix for Study, the tile server for Atlas). A user unit: Quadlet takes no
+# .target files, so it lives here, beside the backup timers. Not wanted by default.target: hearth-content-online.service
+# (a system unit) starts it when the disk mounts and stops it when the disk goes.
+[Unit]
+Description=Home's content services (the content disk is mounted)
+Wants=home-kiwix.service home-tiles.service

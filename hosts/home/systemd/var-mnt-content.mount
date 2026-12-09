@@ -1,0 +1,15 @@
+# The content disk (Study, Atlas, Learning; plan "Storage" in the medley repository): a system unit, not a user unit.
+# scripts/deploy-home.sh fills CONTENT_DISK_UUID from hosts/home/home.env and CONTENT_DISK_DEVICE with its device unit
+# (systemd-escape), installs it to /etc/systemd/system/ and enables it. The disk mounts when it is connected; the mount
+# stops when the device goes. nofail: the boot never waits for it. RUNBOOK.md, "The content disk".
+[Unit]
+Description=The content disk (Study, Atlas, Learning)
+
+[Mount]
+What=/dev/disk/by-uuid/CONTENT_DISK_UUID
+Where=/var/mnt/content
+Type=ext4
+Options=nofail,noatime
+
+[Install]
+WantedBy=CONTENT_DISK_DEVICE

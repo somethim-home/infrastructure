@@ -1,0 +1,7 @@
+# LOCAL TEST COPY of hosts/home/systemd/home-content.target: the services that read the content folder. A user unit
+# (Quadlet takes no .target files); scripts/deploy-home-local.sh copies it to ~/.config/systemd/user/. There is no
+# disk and no mount unit: --content-samples starts it. To test "disk not connected", rename the marker
+# (~/.local/share/home-server/content/.hearth-content).
+[Unit]
+Description=Home's content services (laptop test)
+Wants=home-local-kiwix.service home-local-tiles.service

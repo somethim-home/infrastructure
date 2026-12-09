@@ -1,0 +1,4 @@
+# The content download's route out. Only the content fetch and verify-sources runs are on it. Same as hosts/home's
+# content-download.network.
+[Network]
+NetworkName=home-local-content-download

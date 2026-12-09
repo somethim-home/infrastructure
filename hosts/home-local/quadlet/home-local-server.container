@@ -15,6 +15,7 @@ Pull=never
 Network=home-local-edge.network
 Network=home-local-web.network
 Network=home-local-backend.network
+Network=home-local-content.network
 
 UserNS=keep-id:uid=65532,gid=65532
 User=65532:65532
@@ -45,6 +46,10 @@ Environment=HOME_FILES_ROOT=/drive
 Environment=HOME_FILES_UPLOADS=/file-uploads
 # Files leaves out these top folders of the drive (Books has its own app; Tools are the server's own).
 Environment=HOME_FILES_EXCLUDE=Books,Tools
+# The content root (Study, Atlas, Learning), read only: a folder here, the content disk on the server. No marker in
+# it: the server says the disk is not connected.
+Volume=%h/.local/share/home-server/content:/content:ro,rslave
+Environment=HOME_CONTENT_ROOT=/content
 
 Secret=home-local-secret-key,type=mount,target=/run/secrets/secret.key,uid=65532,gid=65532,mode=0400
 Secret=home-local-data-key,type=mount,target=/run/secrets/data.key,uid=65532,gid=65532,mode=0400

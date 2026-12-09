@@ -84,6 +84,7 @@ All units are rootless Quadlet units of `core` (`hosts/home/quadlet/`):
 | `beszel-agent` | the monitor agent (host, disks, GPU, containers), volume `beszel-agent-data` | nothing; it connects to the hub (internal `beszel` network) |
 | `beszel-socket-proxy` | four read-only Podman API calls for the agent | `beszel-agent` only (internal `beszel-socket` network) |
 | `beszel-pair` | one time: connects the agent to the hub | the `beszel` network |
+| `home-content-fetch@<place>` | only by hand: downloads the content of Study, Atlas or Learning onto the content disk ("The content disk") | nothing; outgoing connections only (its own `content-download` network) |
 | `snowflake` | Tor's Snowflake proxy (v2.15.1, digest-pinned) | nothing; outgoing connections only (its own `snowflake` network) |
 | `postgres` | PostgreSQL 18.6 (digest-pinned), volume `postgres-data` | the internal `backend` network only |
 | `valkey` | Valkey 9.0 (digest-pinned), append-only file in `valkey-data` | the internal `backend` network only |
@@ -376,6 +377,9 @@ Later, the move is a deploy: `scripts/deploy-home.sh` to the real host.
 - **Why:** the services are on internal networks and publish nothing.
 - **cliamp (music):** it comes later as `hosts/home-local/quadlet-extra/home-local-cliamp.container`. Keep the `home-local-` prefix.
 - **The shelf:** `~/Media/Books` here, and `/var/srv/media/books` on the server.
+- **Content (Study, Atlas, Learning):** the laptop has no content disk. The content root is `~/.local/share/home-server/content`.
+- **Content samples:** `scripts/deploy-home-local.sh --content-samples` downloads small samples and starts `home-local-content.target`.
+- **Disk not connected:** to test this state, rename `~/.local/share/home-server/content/.hearth-content`. Rename it back to connect again.
 
 ### Password vault
 
@@ -755,6 +759,72 @@ ssh core@home 'journalctl --user -u snowflake | grep -iE "NAT type|connections" 
 **Not as on the old box.** On the old box, an nftables rule kept the proxy away from the LAN and the tailnet.
 Rootless Podman has no such rule for one container. The proxy connects only to the broker, the bridge and the
 WebRTC addresses of its users.
+
+### The content disk
+
+Study, Atlas and Learning read their content from the content disk. The disk mounts at `/var/mnt/content`.
+Home keeps no backup of this disk. The fetch step can download all the content again.
+
+- **Mount:** the system unit `var-mnt-content.mount` mounts the disk by its UUID when you connect it. The mount stops when you disconnect it.
+- **Services:** the system unit `hearth-content-online.service` follows the mount. It starts and stops the user target `home-content.target`.
+- **Marker:** the file `/var/mnt/content/.hearth-content` holds the line `hearth-content 1`. Home reads it to know that the disk is there.
+- **Folders:** `study/`, `atlas/` and `learning/`. Only `home-content-fetch` writes to the disk. `home-server` reads it, read only.
+- **Disk not connected:** Home stays up. The pages of the three places show that the disk is not connected.
+
+#### Connect a new disk
+
+The disk has one ext4 partition. Do these steps one time for each disk.
+
+1. Connect the disk to the server.
+2. Find the UUID of the partition: `ssh core@home lsblk -f`.
+3. Write the UUID in `hosts/home/home.env`: `CONTENT_DISK_UUID=<UUID>`.
+4. Run `./scripts/deploy-home.sh`.
+
+The deploy installs the two system units with `sudo`. The user `core` must have `sudo` with no password.
+The deploy mounts the disk. On a new disk, it writes the marker and the three folders.
+At the end, the deploy shows one line with the state of the content disk.
+When `CONTENT_DISK_UUID` is empty, the deploy shows `content disk: not set` and does not install the mount unit.
+
+#### Download the content
+
+The download has a gate. First, check the sources. Then, start the download.
+
+```bash
+./scripts/deploy-home.sh --verify-sources all     # or study, atlas, learning; it downloads no content
+./scripts/deploy-home.sh --content all            # the same place; in the 24 hours after the check
+ssh core@home journalctl --user -fu home-content-fetch@all   # the progress
+```
+
+1. Run `--verify-sources` for the place.
+2. Read the report. It shows each file, its size, its check, the total and the free space.
+3. Run `--content` for the same place in the 24 hours after the check.
+
+The download stops at once when the report is missing, older than 24 hours, or for other pins.
+It also stops when the disk has no marker. A change of a pin or of the topic list needs a new check.
+
+#### Move to the 5 TB disk
+
+Only the UUID changes. Do these steps on the server (`ssh core@home`), then on the laptop.
+
+1. Connect the 5 TB disk. Make one ext4 partition on it.
+2. Mount the new partition at a temporary folder, for example `/var/mnt/new`.
+3. Copy the content to the new partition.
+4. Verify the copy. The step compares each file with its stamp.
+5. Unmount `/var/mnt/new`.
+6. On the laptop, write the UUID of the new partition in `hosts/home/home.env` (`CONTENT_DISK_UUID`).
+7. Run `./scripts/deploy-home.sh`. It changes the mount unit and mounts the new disk.
+8. Disconnect the old disk. Make sure that `GET /api/admin/content` shows `ready` for each place.
+
+The copy keeps the marker, because the marker does not name the disk. Steps 2 to 5 on the server:
+
+```bash
+sudo mkdir -p /var/mnt/new && sudo mount /dev/disk/by-uuid/<new UUID> /var/mnt/new
+sudo rsync -aH --info=progress2 /var/mnt/content/ /var/mnt/new/
+podman run --rm --user 65532:65532 --security-opt label=disable -v /var/mnt/new:/content:ro \
+  -e HOME_CONTENT_ROOT=/content --env-file ~/.config/home/home.env \
+  ghcr.io/somethim-home/home-server:latest content all verify
+sudo umount /var/mnt/new
+```
 
 ### Left out, on purpose
 

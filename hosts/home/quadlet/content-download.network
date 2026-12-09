@@ -1,0 +1,4 @@
+# The content download's route out (the Kiwix mirror, Protomaps, GeoNames, Kolibri Studio). Only the one-shot
+# home-content-fetch job and the deploy's verify-sources run are on it, and nothing is published on it.
+[Network]
+NetworkName=content-download

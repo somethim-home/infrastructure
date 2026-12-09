@@ -9,7 +9,11 @@
 #   deploy-home-local.sh [--build] [--init-secrets]   install units, make missing secrets, start, check health
 #   deploy-home-local.sh --stop | --start             stop / start Home's services (the vault and Traefik stay)
 #   deploy-home-local.sh --remove [--purge]           stop and remove units (--purge: also volumes and secrets = ALL DATA)
+#   deploy-home-local.sh --content-samples            the content samples (Study, Atlas, Learning) into
+#                                                     ~/.local/share/home-server/content, then start home-local-content.target
 #
+# The laptop has no content disk: the folder above is its content root. To test "disk not connected", rename its
+# marker (.hearth-content, e.g. to .hearth-content.off); rename it back to connect again. RUNBOOK.md, "The content disk".
 # MEDLEY_REPO (default ~/Projects/apps/medley) is built into localhost/home-server:dev
 # through `heavy` (heavy.slice) with 6 jobs. HOME_LOCAL_OWNER_EMAIL sets the owner (first deploy).
 # Secrets are generated into podman secrets and never printed. Needs no sudo.
@@ -25,6 +29,17 @@ vault_port=8222  # the vault through home-local-traefik, for `tailscale serve`
 vault_env="$HOME/.config/home/vaultwarden-local.env"
 image=localhost/home-server:dev
 services=(home-local-postgres home-local-valkey home-local-server)
+# The content root (no disk here, no mount unit), its marker and its place folders; the units that use it.
+content_dir="$HOME/.local/share/home-server/content"
+content_root=/content # in the containers (HOME_CONTENT_ROOT)
+content_marker=.hearth-content
+content_marker_text='hearth-content 1'
+content_places=(study atlas learning)
+content_target=home-local-content.target
+content_net=home-local-content-download
+content_download_unit="$content_net-network.service" # Quadlet's unit of home-local-content-download.network
+data_volume=home-local-data
+user_units="$HOME/.config/systemd/user" # plain user units (the target: Quadlet takes no .target files)
 secrets=(home-local-secret-key home-local-data-key home-local-postgres-password home-local-valkey-password home-local-database-url home-local-valkey-url)
 
 log() { printf 'deploy-home-local: %s\n' "$*"; }
@@ -36,7 +51,8 @@ for a in "$@"; do
     --build) build=1 ;;
     --init-secrets) ;; # secrets that are missing are always made; kept for parity with deploy-home.sh
     --stop) mode=stop ;; --start) mode=start ;; --remove) mode=remove ;; --purge) purge=1 ;;
-    *) die "usage: deploy-home-local.sh [--build] [--init-secrets] | --stop | --start | --remove [--purge]" ;;
+    --content-samples) mode=samples ;;
+    *) die "usage: deploy-home-local.sh [--build] [--init-secrets] | --stop | --start | --remove [--purge] | --content-samples" ;;
   esac
 done
 systemctl --user daemon-reload
@@ -47,15 +63,35 @@ case "$mode" in
   remove)
     systemctl --user stop "${services[@]/%/.service}" 2>/dev/null || true
     systemctl --user stop home-local-traefik.service home-local-vaultwarden.service 2>/dev/null || true
-    rm -f "$units"/home-local-* "$conf"/home.env
+    systemctl --user stop "$content_target" 2>/dev/null || true
+    rm -f "$units"/home-local-* "$conf"/home.env "$user_units/$content_target"
     rm -rf "$conf"/traefik
     systemctl --user daemon-reload
     if [ "$purge" = 1 ]; then
       podman volume rm -f home-local-data home-local-postgres-data home-local-valkey-data >/dev/null || true
       podman secret rm "${secrets[@]}" >/dev/null 2>&1 || true
-      podman network rm -f home-local-backend home-local-web home-local-edge >/dev/null 2>&1 || true
+      podman network rm -f home-local-backend home-local-web home-local-edge home-local-content "$content_net" >/dev/null 2>&1 || true
     fi
     log "removed the units"; [ "$purge" = 1 ] && log "purged volumes, secrets and networks"; exit 0 ;;
+  samples)
+    # The gate, then the download, each with --sample (small files), through the image as home-local-content-fetch@
+    # runs it; the report goes to the data volume, where the fetch looks for it. The full content stays on the server.
+    podman image exists "$image" || die "no $image yet: deploy-home-local.sh first"
+    systemctl --user start "$content_download_unit" || die "the content units are not installed: deploy-home-local.sh first"
+    for p in "${content_places[@]}"; do mkdir -p "$content_dir/$p"; done
+    [ -e "$content_dir/$content_marker" ] || { printf '%s\n' "$content_marker_text" >"$content_dir/$content_marker"; log "wrote $content_dir/$content_marker"; }
+    content_run() { # content_run <ro|rw> <content arguments...>
+      local access="$1"; shift
+      podman run --rm --userns keep-id:uid=65532,gid=65532 --user 65532:65532 --read-only --cap-drop all \
+        --security-opt no-new-privileges --security-opt label=disable --memory 1536m --tmpfs /tmp --network "$content_net" \
+        -v "$data_volume:/data" -v "$content_dir:$content_root:$access" --env-file "$conf/home.env" \
+        -e "HOME_CONTENT_ROOT=$content_root" "$image" content "$@"
+    }
+    content_run ro all verify-sources --sample || die "verify-sources --sample failed: the report above names the source"
+    content_run rw all fetch --sample || die "fetch --sample failed (the report above, or no marker in $content_dir)"
+    systemctl --user start "$content_target" || die "$content_target did not start (journalctl --user -u $content_target)"
+    log "content samples in $content_dir; $content_target started"
+    exit 0 ;;
 esac
 
 command -v podman >/dev/null || die "podman is not installed"
@@ -91,7 +127,7 @@ if [ "$build" = 1 ] || ! podman image exists "$image"; then
 fi
 
 # ---- folders, settings, units ----
-mkdir -p "$HOME/Media/Movies" "$HOME/Media/Shows" "$HOME/Media/Books" "$HOME/.local/share/home-server/books" "$HOME/.local/share/home-server/photo-uploads" "$HOME/.local/share/home-server/file-uploads" "$units" "$conf/traefik"
+mkdir -p "$content_dir" "$user_units" "$HOME/Media/Movies" "$HOME/Media/Shows" "$HOME/Media/Books" "$HOME/.local/share/home-server/books" "$HOME/.local/share/home-server/photo-uploads" "$HOME/.local/share/home-server/file-uploads" "$units" "$conf/traefik"
 chmod 700 "$conf"
 if [ ! -f "$conf/home.env" ]; then
   umask 077
@@ -122,6 +158,7 @@ cmp -s "$src/quadlet/home-local-vaultwarden.container" "$units/home-local-vaultw
 cp "$src"/traefik/traefik.yml "$src"/traefik/dynamic.yml "$conf/traefik/"
 cp "$src"/quadlet/* "$units"/
 cp "$src"/quadlet-extra/home-local-* "$units"/ 2>/dev/null || true
+cp "$src"/systemd/* "$user_units"/
 systemctl --user daemon-reload
 systemctl --user cat home-local-server.service >/dev/null 2>&1 || die "Quadlet rejected the units (/usr/lib/systemd/system-generators/podman-system-generator --user --dryrun)"
 

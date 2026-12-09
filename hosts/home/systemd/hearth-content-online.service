@@ -1,0 +1,15 @@
+# Follows the content disk's mount (a system unit, installed with var-mnt-content.mount by scripts/deploy-home.sh):
+# it starts core's home-content.target when the disk mounts and stops it when the mount goes. No polling.
+[Unit]
+Description=Start and stop the content services with the content disk
+BindsTo=var-mnt-content.mount
+After=var-mnt-content.mount
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/systemctl --user -M core@ start home-content.target
+ExecStop=/usr/bin/systemctl --user -M core@ stop home-content.target
+
+[Install]
+WantedBy=var-mnt-content.mount

@@ -7,6 +7,11 @@ Documentation=https://github.com/somethim-home/home
 Wants=network-online.target postgres.service valkey.service
 After=network-online.target postgres.service valkey.service
 
+[Quadlet]
+# Wants, not Requires, for the mounts of the host folders: with Requires, systemd stops home-server when the content
+# disk goes. The server must stay up and answer content_offline (it reads the disk's marker).
+SetMountsDependency=Wants
+
 [Container]
 ContainerName=home-server
 # A private image: `podman login ghcr.io` once as this user. Change the repository here when the
@@ -16,11 +21,12 @@ Image=ghcr.io/somethim-home/home-server:latest
 # container does not come up healthy.
 AutoUpdate=registry
 # edge: Traefik, internal. home: a route out (mail, TMDB, Gutenberg). backend: postgres and valkey, internal.
-# llama: llama-server, the local language model (HOME_LLM_URL), internal.
+# llama: llama-server, the local language model (HOME_LLM_URL), internal. content: home-kiwix and home-tiles, internal.
 Network=edge.network
 Network=home.network
 Network=backend.network
 Network=llama.network
+Network=content.network
 
 # The default rootless user namespace, as llama-server: Podman 6 on uCore cannot give the GPU's CDI mounts
 # to a keep-id namespace (crun: mount_setattr ... Operation not permitted). So the container's 65532 is one
@@ -56,6 +62,10 @@ Environment=HOME_PHOTOS_ROOT=/photos
 Environment=HOME_PHOTOS_UPLOADS=/photo-uploads
 Environment=HOME_FILES_ROOT=/drive
 Environment=HOME_FILES_UPLOADS=/file-uploads
+# The content disk (Study, Atlas, Learning), read only; only home-content-fetch writes it. rslave: a mount after the
+# container's start shows inside it, so the server sees the disk come and go (the marker, .hearth-content).
+Volume=/var/mnt/content:/content:ro,rslave
+Environment=HOME_CONTENT_ROOT=/content
 
 # NVENC through the CDI spec of the NVIDIA Container Toolkit (nvidia.com/gpu=all).
 AddDevice=nvidia.com/gpu=all

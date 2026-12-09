@@ -1,0 +1,5 @@
+# The laptop's content network: home-local-server reaches home-local-kiwix and home-local-tiles on it. Internal. Same
+# as hosts/home's content.network.
+[Network]
+NetworkName=home-local-content
+Internal=true

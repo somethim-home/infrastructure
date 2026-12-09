@@ -1,0 +1,33 @@
+# One-shot, started only by hand: downloads and verifies the content of one place (the instance: study, atlas, learning
+# or all) onto the content disk, with the home-server image (`/home-server content <place> fetch`). It refuses to start
+# without a passed `verify-sources` report of the same place and pins in /data/content/, younger than 24 hours, and
+# without the disk's marker. So: scripts/deploy-home.sh --verify-sources <place>, read the report, then
+# scripts/deploy-home.sh --content <place> (RUNBOOK.md, "The content disk"). Not wanted by any target.
+[Unit]
+Description=Download the content of %i onto the content disk
+Wants=network-online.target
+After=network-online.target
+
+[Container]
+ContainerName=home-content-fetch-%i
+Image=ghcr.io/somethim-home/home-server:latest
+Network=content-download.network
+# As home-server (home-server.container): its user, a read-only root, no capabilities.
+User=65532:65532
+ReadOnly=true
+DropCapability=ALL
+NoNewPrivileges=true
+Memory=1536m
+Tmpfs=/tmp
+SecurityLabelDisable=true
+# The only writer of the content disk. /data: the verify-sources reports and the channel database.
+Volume=/var/mnt/content:/content:rw
+Volume=home-data.volume:/data
+Environment=HOME_CONTENT_ROOT=/content
+EnvironmentFile=%h/.config/home/home.env
+Exec=content %i fetch
+
+[Service]
+Type=oneshot
+# About 290 GB for all: a day or more on a slow line.
+TimeoutStartSec=72h

@@ -11,6 +11,8 @@
 #   scripts/deploy-home.sh --local ...  the laptop instead of the host (deploy-home-local.sh, RUNBOOK "Testing on the laptop")
 #   scripts/deploy-home.sh --check      validate hosts/home/ locally, touch nothing
 #   scripts/deploy-home.sh --force-keys allow replacing home-data-key / home-secret-key (data loss)
+#   scripts/deploy-home.sh --verify-sources [study|atlas|learning|all]   the gate: check the content sources, print the report
+#   scripts/deploy-home.sh --content [study|atlas|learning|all]          then start the content download (default: all)
 #
 # HOME_SSH (default core@home) names the host. RUNBOOK.md, "Home server on uCore".
 # shellcheck disable=SC2029,SC2016
@@ -25,16 +27,40 @@ host_dir="$root/hosts/home"
 secrets_dir="$host_dir/secrets"
 target="${HOME_SSH:-core@home}"
 ssh_opts=(-o BatchMode=yes -o ConnectTimeout=15)
+# The content disk (Study, Atlas, Learning; RUNBOOK.md, "The content disk"). Its two system units sit in
+# hosts/home/systemd/ but go to /etc/systemd/system/ (sudo), not to the user's units; the mount unit's two marks are
+# filled from CONTENT_DISK_UUID.
+content_dir=/var/mnt/content
+content_root=/content # in the containers (HOME_CONTENT_ROOT)
+content_marker=.hearth-content
+content_marker_text='hearth-content 1'
+content_places=(study atlas learning)
+content_all=all
+content_mount_unit=var-mnt-content.mount
+content_online_unit=hearth-content-online.service
+content_uuid_mark=CONTENT_DISK_UUID
+content_device_mark=CONTENT_DISK_DEVICE
+content_fetch_unit=home-content-fetch # a template: home-content-fetch@<place>.service
+content_staging=.config/home/content-units # under the user's home on the host, for sudo to install from
+content_download_unit="content-download-network.service" # Quadlet's unit of content-download.network
+app_uid=65532 # home-server's user (home-server.container's User=), also home-content-fetch's
 
-init=0 check=0 force_keys=0
-for arg in "$@"; do
-  case "$arg" in
+init=0 check=0 force_keys=0 verify_place="" fetch_place=""
+usage="usage: deploy-home.sh [--init-secrets] [--check] [--force-keys] | --verify-sources [${content_places[*]// /|}|$content_all] | --content [...]"
+while [ $# -gt 0 ]; do
+  case "$1" in
     --init-secrets) init=1 ;;
     --check) check=1 ;;
     --force-keys) force_keys=1 ;;
-    *) echo "usage: deploy-home.sh [--init-secrets] [--check] [--force-keys]" >&2; exit 64 ;;
+    --verify-sources | --content)
+      place="$content_all"
+      if [[ -n "${2:-}" && " ${content_places[*]} $content_all " == *" $2 "* ]]; then place="$2"; shift; fi
+      if [ "$1" = --verify-sources ]; then verify_place="$place"; else fetch_place="$place"; fi ;;
+    *) echo "$usage" >&2; exit 64 ;;
   esac
+  shift
 done
+[ -z "$verify_place" ] || [ -z "$fetch_place" ] || { echo "deploy-home: --verify-sources and --content are two steps: read the report first" >&2; exit 64; }
 
 log() { printf 'deploy-home: %s\n' "$*"; }
 die() { printf 'deploy-home: FAILED: %s\n' "$*" >&2; exit 1; }
@@ -148,6 +174,10 @@ if [ -s "$tunnel_token" ]; then
   [[ "$tunnel_id" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] ||
     die "hosts/home/secrets/cloudflare-tunnel-token is not a Cloudflare Tunnel token (RUNBOOK.md, \"Sharing from the vault (Send)\")"
 fi
+# The content disk: one UUID, or empty while there is no disk.
+content_uuid="$(setting home.env CONTENT_DISK_UUID)"
+[ -z "$content_uuid" ] || [[ "$content_uuid" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] ||
+  die "CONTENT_DISK_UUID in hosts/home/home.env must be the filesystem UUID of the content disk (lsblk -f), or empty"
 log "hosts/home/ is complete"
 if [ "$check" = 1 ]; then
   gen=/usr/lib/systemd/system-generators/podman-system-generator
@@ -160,6 +190,33 @@ if [ "$check" = 1 ]; then
     QUADLET_UNIT_DIRS="$tmp" "$gen" --user --dryrun >/dev/null 2>"$tmp.err" || { cat "$tmp.err" >&2; die "Quadlet rejects the units"; }
     rm -f "$tmp.err"
     log "Quadlet accepts the units"
+  fi
+  exit 0
+fi
+
+# ---- the content gate and download (RUNBOOK.md, "The content disk"): only these steps, the units must be deployed ----
+if [ -n "$verify_place$fetch_place" ]; then
+  remote "systemctl --user cat $content_fetch_unit@$content_all.service" >/dev/null 2>&1 ||
+    die "the content units are not on $target: run scripts/deploy-home.sh first"
+  remote "mountpoint -q $content_dir" ||
+    log "WARNING: $content_dir is not mounted: the content disk is not connected or CONTENT_DISK_UUID is not set (the free space is then the SSD's)"
+  if [ -n "$verify_place" ]; then
+    # As home-content-fetch@.container runs the image, with the content root read only. The report also goes to
+    # /data/content/ in home-data, where the fetch looks for it.
+    content_net="$(unit_value content-download.network NetworkName)"
+    data_volume="$(unit_value home-data.volume VolumeName)"
+    server_image="$(unit_value home-server.container Image)"
+    log "verify-sources $verify_place: no download, a dry run against the pins (some minutes for learning)"
+    remote "systemctl --user start $content_download_unit && podman run --rm --user $app_uid:$app_uid --read-only --cap-drop all \
+      --security-opt no-new-privileges --security-opt label=disable --memory 1536m --tmpfs /tmp --network $content_net \
+      -v $data_volume:/data -v $content_dir:$content_root:ro --env-file \$HOME/.config/home/home.env -e HOME_CONTENT_ROOT=$content_root \
+      $server_image content $verify_place verify-sources" ||
+      die "verify-sources $verify_place failed: the report above names the source (fix it, then run --verify-sources again)"
+    log "verify-sources $verify_place passed. Read the report, then: scripts/deploy-home.sh --content $verify_place (within 24 hours)"
+  else
+    remote "systemctl --user start --no-block $content_fetch_unit@$fetch_place.service" || die "cannot start $content_fetch_unit@$fetch_place"
+    log "content download of $fetch_place started (hours). Follow it: ssh $target journalctl --user -fu $content_fetch_unit@$fetch_place"
+    log "it stops at once without a passed report of the last 24 hours (--verify-sources $fetch_place) or without the disk's marker"
   fi
   exit 0
 fi
@@ -214,9 +271,12 @@ for d in movies shows; do
 done
 # .beszel: an empty folder of the media disk, so the monitor agent sees the disk's size and nothing on it.
 remote 'mkdir -p /var/srv/media/home-books /var/srv/media/backups/postgres /var/srv/media/.beszel'
+# home-server mounts the content disk's mount point: it must exist, with the disk or without it (root's /var/mnt).
+remote "test -d $content_dir || sudo -n mkdir -p $content_dir" ||
+  die "$content_dir does not exist and sudo cannot make it: sudo mkdir -p $content_dir on the host"
 # home-server runs as its user (app_uid) in core's default user namespace: it owns the folders it writes
 # (Cinema's uploads, the books, the photo and file uploads). Only the folders: what it writes in them is its own.
-app_uid=65532
+# app_uid: at the top.
 app_writes=(/var/srv/media/movies /var/srv/media/home-books /var/srv/media/photo-uploads /var/srv/media/files)
 remote "mkdir -p ${app_writes[*]} && podman unshare chown $app_uid:$app_uid ${app_writes[*]}" ||
   log "WARNING: cannot give ${app_writes[*]} to home-server's user (a folder owned by root? sudo chown core: it first)"
@@ -266,7 +326,8 @@ note llama "$llama_hash"
 llama_action=start
 [ "$(old llama)" != "$llama_hash" ] && llama_action=restart
 (cd "$host_dir/quadlet" && tar -c .) | remote 'tar -x -C ~/.config/containers/systemd --no-same-owner'
-(cd "$host_dir/systemd" && tar -c .) | remote 'tar -x -C ~/.config/systemd/user --no-same-owner'
+# The content disk's two system units are not user units (the content step below installs them).
+(cd "$host_dir/systemd" && tar -c --exclude="$content_mount_unit" --exclude="$content_online_unit" .) | remote 'tar -x -C ~/.config/systemd/user --no-same-owner'
 (cd "$host_dir/traefik" && tar -c traefik.yml dynamic.yml) | remote 'tar -x -C ~/.config/home/traefik --no-same-owner'
 (cd "$host_dir/send-filter" && tar -c haproxy.cfg share.html share.css share.js) | remote 'tar -x -C ~/.config/home/send-filter --no-same-owner'
 # The public Send page's tunnel: only with its token. Without it, its unit goes, so it does not start at boot.
@@ -426,6 +487,49 @@ if [ -n "$tunnel_id" ]; then
     log "WARNING: $send_origin/api/config does not answer: the tunnel's public hostname in Cloudflare must be $send_host -> http://traefik:8444 (journalctl --user -u cloudflared)"
   fi
 fi
+# ---- the content disk: its system units (sudo), the marker on a new disk, the state ----
+if [ -z "$content_uuid" ]; then
+  log "content disk: not set (CONTENT_DISK_UUID in hosts/home/home.env; RUNBOOK.md, \"The content disk\")"
+else
+  # systemd's name of the device unit (the UUID's dashes are escaped), for the mount's WantedBy=.
+  content_device="$(systemd-escape --path --suffix=device "/dev/disk/by-uuid/$content_uuid")"
+  remote "mkdir -p ~/$content_staging"
+  sed -e "/^What=/s|$content_uuid_mark|$content_uuid|" -e "/^WantedBy=/s|$content_device_mark|${content_device//\\/\\\\}|" \
+    "$host_dir/systemd/$content_mount_unit" | remote "cat > ~/$content_staging/$content_mount_unit"
+  remote "cat > ~/$content_staging/$content_online_unit" <"$host_dir/systemd/$content_online_unit"
+  # As root: install and enable the two units when they changed (a new UUID: the old device's link goes with disable),
+  # mount the disk when it is there, and on a new disk write the marker and the place folders (the user's, then
+  # home-content-fetch's user below). Only a mount point gets a marker, never the empty folder on the SSD.
+  remote "sudo -n sh -s -- ~/$content_staging $content_mount_unit $content_online_unit /dev/disk/by-uuid/$content_uuid $content_dir $content_marker '$content_marker_text' \$(id -un) ${content_places[*]}" <<'EOF' ||
+set -eu
+src=$1 mount=$2 online=$3 dev=$4 dir=$5 marker=$6 text=$7 owner=$8
+shift 8
+etc=/etc/systemd/system
+if ! cmp -s "$src/$mount" "$etc/$mount" || ! cmp -s "$src/$online" "$etc/$online"; then
+  if [ -e "$etc/$mount" ]; then systemctl disable --now "$mount" "$online"; fi
+  install -m 644 "$src/$mount" "$src/$online" "$etc/"
+  systemctl daemon-reload
+  systemctl enable "$mount" "$online"
+fi
+if [ -e "$dev" ]; then systemctl start "$mount"; fi
+if mountpoint -q "$dir" && [ ! -f "$dir/$marker" ]; then
+  printf '%s\n' "$text" >"$dir/$marker"
+  for p in "$@"; do mkdir -p "$dir/$p"; done
+  chown "$owner:" "$dir" "$dir/$marker"
+  for p in "$@"; do chown "$owner:" "$dir/$p"; done
+  echo "deploy-home: wrote $dir/$marker and the place folders"
+fi
+EOF
+    die "cannot install the content disk's units: core needs sudo without a password on the host (sudo -n)"
+  if remote "mountpoint -q $content_dir && test -f $content_dir/$content_marker"; then
+    remote "cd $content_dir && podman unshare chown $app_uid:$app_uid ${content_places[*]}" ||
+      log "WARNING: cannot give the place folders of $content_dir to home-content-fetch's user (podman unshare chown)"
+    log "content disk: $content_uuid, mounted at $content_dir, marker present"
+  else
+    log "content disk: $content_uuid, not connected (nothing mounted at $content_dir; the services start when it is)"
+  fi
+fi
+
 log "home-server, postgres, valkey, vaultwarden, llama-server, snowflake, the monitor and traefik are healthy; https://$home_host and https://$vault_host answer, https://$home_host$monitor_path only after Home's sign-in; the share entry point passes only the Send page"
 
 printf '%s' "$new_state" | remote 'cat > ~/.config/home/deployed.state && chmod 600 ~/.config/home/deployed.state'

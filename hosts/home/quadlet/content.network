@@ -1,0 +1,5 @@
+# The content services' network: home-server reaches home-kiwix (Study) and home-tiles (Atlas) on it. Internal: no
+# route out, nothing published.
+[Network]
+NetworkName=content
+Internal=true

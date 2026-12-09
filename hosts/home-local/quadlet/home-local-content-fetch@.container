@@ -1,0 +1,31 @@
+# LOCAL TEST COPY of hosts/home/quadlet/home-content-fetch@.container (RUNBOOK.md, "The content disk"): one-shot, by
+# hand, the content of one place (the instance: study, atlas, learning or all). Differs only where it must: the
+# local image, the laptop's content folder (no disk), local names. scripts/deploy-home-local.sh --content-samples runs
+# the same image with --sample instead (the full content does not fit on the laptop).
+[Unit]
+Description=Download the content of %i (laptop test)
+Wants=network-online.target
+After=network-online.target
+
+[Container]
+ContainerName=home-local-content-fetch-%i
+Image=localhost/home-server:dev
+Pull=never
+Network=home-local-content-download.network
+UserNS=keep-id:uid=65532,gid=65532
+User=65532:65532
+ReadOnly=true
+DropCapability=ALL
+NoNewPrivileges=true
+Memory=1536m
+Tmpfs=/tmp
+SecurityLabelDisable=true
+Volume=%h/.local/share/home-server/content:/content:rw
+Volume=home-local-data.volume:/data
+Environment=HOME_CONTENT_ROOT=/content
+EnvironmentFile=%h/.config/home-local/home.env
+Exec=content %i fetch
+
+[Service]
+Type=oneshot
+TimeoutStartSec=72h
