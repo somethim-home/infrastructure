@@ -213,7 +213,7 @@ sudo firewall-cmd --permanent --zone=tailnet --add-interface=tailscale0 --add-se
 sudo firewall-cmd --reload
 
 # The media folders: the user must own what Home writes (films it adds, the books library, the dumps).
-sudo mkdir -p /var/srv/media/{movies,shows,home-books,photo-uploads,files,photos/all,drive,backups/postgres}
+sudo mkdir -p /var/srv/media/{movies,shows,home-books,photo-uploads,files,photos,drive,backups/postgres}
 sudo chown -R $USER: /var/srv/media/{movies,shows,home-books,photo-uploads,files,photos,drive,backups}
 ```
 
