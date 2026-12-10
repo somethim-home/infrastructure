@@ -390,7 +390,7 @@ if [ -n "$tunnel_id" ]; then
   remote "systemctl --user $action cloudflared.service" || die "cloudflared did not start (journalctl --user -u cloudflared)"
 fi
 # podman-auto-update.timer stays off: the owner moves images by hand (deploy, or podman load), never on a timer.
-remote 'systemctl --user enable --now postgres-backup.timer vaultwarden-backup.timer && systemctl --user disable --now podman-auto-update.timer' >/dev/null
+remote 'systemctl --user enable --now postgres-backup.timer vaultwarden-backup.timer learning-import.timer && systemctl --user disable --now podman-auto-update.timer' >/dev/null
 
 # ---- DNS: each app name is an A record (DNS only, not proxied) to the host's tailnet address ----
 # Off the tailnet that address leads nowhere. The public Send page's name is a proxied CNAME to its tunnel. Created

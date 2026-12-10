@@ -1,0 +1,10 @@
+[Unit]
+Description=Nightly import of Learning's content (the HD copies arrive over some days)
+
+[Timer]
+OnCalendar=*-*-* 04:30:00
+RandomizedDelaySec=10m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

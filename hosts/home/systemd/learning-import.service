@@ -1,0 +1,8 @@
+[Unit]
+Description=Import Learning's content again, so new HD copies and files on the content disk show in Hearth
+Requisite=home-server.service
+After=home-server.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/podman exec home-server /home-server content learning import
