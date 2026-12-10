@@ -24,7 +24,7 @@ state_dir="${HEARTH_OPS_STATE:-${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/hearth-ops
 quadlets="${HEARTH_OPS_QUADLETS:-$HOME/.config/containers/systemd}"
 
 # Hearth's own units (hosts/home/quadlet/*.container); nothing else is ever acted on.
-readonly units=(home-server llama-server llama-model home-kiwix home-tiles postgres valkey vaultwarden traefik beszel)
+readonly units=(home-server llama-server llama-model home-kiwix home-tiles postgres valkey traefik beszel)
 readonly fetch_unit=home-content-fetch # a template: home-content-fetch@<place>
 readonly fetch_places=(study atlas learning all)
 readonly max_request=128

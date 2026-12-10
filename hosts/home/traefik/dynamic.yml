@@ -2,8 +2,6 @@
 # scripts/deploy-home.sh to ~/.config/home/traefik/dynamic.yml. The host names are not here: they come from the apps'
 # own settings in Traefik's environment (traefik.container), so each is set once, in the ignored files:
 #   HOME_PUBLIC_ORIGIN (hosts/home/home.env)        -> home-server
-#   DOMAIN             (hosts/home/vaultwarden.env)  -> vaultwarden
-#   SEND_ORIGIN        (hosts/home/vaultwarden.env)  -> the public Send page (entry point `share`)
 # and the monitor is a path of Home's name: HOME_MONITOR_PATH (home.env) -> beszel, at HOME_MONITOR_HUB_URL, behind
 # Home's sign-in (the owner only; middleware monitor-auth).
 # llama-server (the language model) has no route here, on purpose: it has no authentication, and only home-server
@@ -14,10 +12,6 @@ http:
       rule: "Host(`{{ (urlParse (env "HOME_PUBLIC_ORIGIN")).hostname }}`)"
       entryPoints: [websecure]
       service: home-server
-    vault:
-      rule: "Host(`{{ (urlParse (env "DOMAIN")).hostname }}`)"
-      entryPoints: [websecure]
-      service: vaultwarden
     # Home's name and the path: the longer rule wins over `home`. The hub's pages know the path (BESZEL_HUB_APP_URL);
     # the hub itself serves from /, so the path is stripped. Two locks: Home's sign-in first (monitor-auth: the owner
     # only), then Beszel's own login.
@@ -26,65 +20,6 @@ http:
       entryPoints: [websecure]
       middlewares: [monitor-auth, monitor-path]
       service: beszel
-    # ---- The public Send page: entry point `share` only (cloudflared, RUNBOOK.md "Sharing from the vault (Send)") ----
-    # The name is SEND_ORIGIN (hosts/home/vaultwarden.env). An allow-list: one router per path that the Send page
-    # needs. Traefik answers 404 to every other path on this entry point: sign-in (/identity/... but the token
-    # below), /api/accounts, ciphers, sync, admin, notifications, attachments and the rest of the API. Path segments
-    # cannot start with a dot, so no `..`. ci/home-host.sh tests the list.
-    # The page (/) and the landing page's script and style. send-filter answers / with a landing page (the visitor
-    # pastes a Send link or code; no sign-in page), and /?send with the web vault's own index: the landing page sends
-    # a Send link (/#/send/<id>/<key>; the part after # stays in the browser) there.
-    share-landing:
-      rule: "Host(`{{ (urlParse (env "SEND_ORIGIN")).hostname }}`) && Method(`GET`) && PathRegexp(`^/(share/landing\\.(js|css))?$`)"
-      entryPoints: [share]
-      service: send-filter
-    # The web vault's code, translations, images and fonts, in their folders.
-    share-assets:
-      rule: "Host(`{{ (urlParse (env "SEND_ORIGIN")).hostname }}`) && Method(`GET`) && PathRegexp(`^/(app|locales|images|fonts)(/[A-Za-z0-9_-][A-Za-z0-9._-]*)+$`)"
-      entryPoints: [share]
-      service: vaultwarden
-    # The files at the top: the hashed bundles (*.js, *.css), the SDK (*.wasm), the manifest (*.json), the icon.
-    share-files:
-      rule: "Host(`{{ (urlParse (env "SEND_ORIGIN")).hostname }}`) && Method(`GET`) && PathRegexp(`^/[A-Za-z0-9_-][A-Za-z0-9._-]*\\.(js|css|wasm|json|ico)$`)"
-      entryPoints: [share]
-      service: vaultwarden
-    # Vaultwarden's own style sheet for the web vault.
-    share-style:
-      rule: "Host(`{{ (urlParse (env "SEND_ORIGIN")).hostname }}`) && Method(`GET`) && Path(`/css/vaultwarden.css`)"
-      entryPoints: [share]
-      service: vaultwarden
-    # The server's settings for the apps (no account data).
-    share-config:
-      rule: "Host(`{{ (urlParse (env "SEND_ORIGIN")).hostname }}`) && Method(`GET`) && Path(`/api/config`)"
-      entryPoints: [share]
-      service: vaultwarden
-    # The liveness answer.
-    share-alive:
-      rule: "Host(`{{ (urlParse (env "SEND_ORIGIN")).hostname }}`) && Method(`GET`) && Path(`/alive`)"
-      entryPoints: [share]
-      service: vaultwarden
-    # The visitor's Send token (grant_type=send_access). The same path is the sign-in: send-filter lets through only
-    # the send_access form (hosts/home/send-filter/haproxy.cfg). Its own, lower limit.
-    share-token:
-      rule: "Host(`{{ (urlParse (env "SEND_ORIGIN")).hostname }}`) && Method(`POST`) && Path(`/identity/connect/token`)"
-      entryPoints: [share]
-      middlewares: [share-token-limit]
-      service: send-filter
-    # The Send itself (text, or a file's details), with the visitor's Send token.
-    share-access:
-      rule: "Host(`{{ (urlParse (env "SEND_ORIGIN")).hostname }}`) && Method(`POST`) && Path(`/api/sends/access`)"
-      entryPoints: [share]
-      service: vaultwarden
-    # A file Send's download URL: send-filter puts the public name in it (Vaultwarden gives its DOMAIN).
-    share-access-file:
-      rule: "Host(`{{ (urlParse (env "SEND_ORIGIN")).hostname }}`) && Method(`POST`) && PathRegexp(`^/api/sends/access/file/[A-Za-z0-9_-]+$`)"
-      entryPoints: [share]
-      service: send-filter
-    # The file download, with the signed, short-lived ?t= of the URL above.
-    share-download:
-      rule: "Host(`{{ (urlParse (env "SEND_ORIGIN")).hostname }}`) && Method(`GET`) && PathRegexp(`^/api/sends/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+$`)"
-      entryPoints: [share]
-      service: vaultwarden
   middlewares:
     # Home's sign-in in front of the monitor: Traefik asks home-server with the visitor's own headers (the session
     # cookie). 204 lets the request through; 401 (a page: 303 to Home's sign-in) and 403 (not the owner) go back to the
@@ -95,48 +30,20 @@ http:
     monitor-path:
       stripPrefix:
         prefixes: ["{{ env "HOME_MONITOR_PATH" }}"]
-    # The public Send page, per visitor (Cloudflare's Cf-Connecting-Ip; only cloudflared reaches the entry point).
-    # The page loads about 40 files at first; then a few requests.
-    share-limit:
-      rateLimit:
-        average: 10
-        burst: 100
-        sourceCriterion:
-          requestHeaderName: Cf-Connecting-Ip
-    # The Send token: 10 a minute per visitor, 5 at once.
-    share-token-limit:
-      rateLimit:
-        average: 10
-        period: 1m
-        burst: 5
-        sourceCriterion:
-          requestHeaderName: Cf-Connecting-Ip
     # As in the work projects: no MIME sniffing, no server banners; HSTS, since the names are HTTPS only.
     sec:
       headers:
         contentTypeNosniff: true
         stsSeconds: 31536000
-        # Also on the share entry point, which is plain HTTP behind Cloudflare.
-        forceSTSHeader: true
         customResponseHeaders:
           Server: ""
           X-Powered-By: ""
   services:
-    # The containers on the edge network. home-server's port is the one in HOME_SERVER_ADDR (home.env);
-    # Vaultwarden listens on its image's port 80.
+    # The containers on the edge network. home-server's port is the one in HOME_SERVER_ADDR (home.env).
     home-server:
       loadBalancer:
         servers:
           - url: "http://home-server:{{ splitList ":" (env "HOME_SERVER_ADDR") | last }}"
-    vaultwarden:
-      loadBalancer:
-        servers:
-          - url: "http://vaultwarden:80"
-    # The filter of the Send page's token and file requests (send-filter.container, on the edge network).
-    send-filter:
-      loadBalancer:
-        servers:
-          - url: "http://send-filter:8080"
     beszel:
       loadBalancer:
         servers:

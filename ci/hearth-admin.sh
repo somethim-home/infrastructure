@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests scripts/hearth-admin without a server: --local with a throwaway HOME and stand-ins for podman, systemctl,
 # journalctl and curl that only write down what they were asked. The destructive commands do nothing without their
-# word, take a backup before they change anything, and never touch the vault or the media.
+# word, take a backup before they change anything, and never touch the media.
 #
 #   bash ci/hearth-admin.sh
 #
@@ -81,6 +81,6 @@ ok "reset-password resets the owner and shows the new setup link"
 printf '%s\n' "$host" | run wipe || fail "wipe"
 before pg_dump 'DROP DATABASE' || fail "wipe did not take a backup first"
 [ "$(asked FLUSHALL)" = 1 ] && [ "$(asked "find $work/volume -mindepth 1 -delete")" = 1 ] || fail "wipe did not empty the cache and the data volume"
-! grep -Eq 'vaultwarden|/Media|secret (rm|create)|volume rm' "$log" || fail "wipe touched the vault, the media or a secret"
+! grep -Eq '/Media|secret (rm|create)|volume rm' "$log" || fail "wipe touched the media or a secret"
 grep -q 'This keeps' "$work/out" && grep -q 'your media files' "$work/out" || fail "wipe does not say what it keeps"
-ok "wipe: a backup first, then the database, the cache and the data volume; never the vault, the media or a secret"
+ok "wipe: a backup first, then the database, the cache and the data volume; never the media or a secret"

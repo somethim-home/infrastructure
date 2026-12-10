@@ -15,8 +15,6 @@ Image=docker.io/library/traefik:v3.7.13@sha256:24841fe2de7304c149343d877d2923b4c
 # edge: the apps, internal. edge-out: a route out for Let's Encrypt and Cloudflare only.
 Network=edge.network
 Network=edge-out.network
-# share: cloudflared only, to the share entry point (:8444) of the public Send page.
-Network=share.network
 User=65532:65532
 ReadOnly=true
 DropCapability=ALL
@@ -28,10 +26,9 @@ Tmpfs=/run/secrets
 # traefik.yml (static) and dynamic.yml (routes), copied by the deploy. :z, so files the deploy writes later stay readable.
 Volume=%h/.config/home/traefik:/etc/traefik:ro,z
 Volume=traefik-acme.volume:/acme
-# The host names come from the apps' own settings (HOME_PUBLIC_ORIGIN, DOMAIN): dynamic.yml reads them, so each
-# name is set in one place. Neither file holds a secret.
+# The host names come from the apps' own settings (HOME_PUBLIC_ORIGIN): dynamic.yml reads them, so each
+# name is set in one place. The file holds no secret.
 EnvironmentFile=%h/.config/home/home.env
-EnvironmentFile=%h/.config/home/vaultwarden.env
 # A Cloudflare API token for this zone only (DNS edit, zone read), for the DNS-01 challenge.
 Secret=cloudflare-dns-token,type=mount,target=/run/secrets/cf_dns_api_token,uid=65532,gid=65532,mode=0400
 Environment=CF_DNS_API_TOKEN_FILE=/run/secrets/cf_dns_api_token

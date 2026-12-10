@@ -6,10 +6,6 @@ http:
       rule: "PathPrefix(`/`)"
       entryPoints: [home]
       service: home-local-server
-    vault:
-      rule: "PathPrefix(`/`)"
-      entryPoints: [vault]
-      service: home-local-vaultwarden
   middlewares:
     # As on the server, without HSTS (plain HTTP on the loopback).
     sec:
@@ -23,7 +19,3 @@ http:
       loadBalancer:
         servers:
           - url: "http://home-local-server:{{ splitList ":" (env "HOME_SERVER_ADDR") | last }}"
-    home-local-vaultwarden:
-      loadBalancer:
-        servers:
-          - url: "http://home-local-vaultwarden:80"

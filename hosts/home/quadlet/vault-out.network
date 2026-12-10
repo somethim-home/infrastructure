@@ -1,4 +1,0 @@
-# The vault's route out, for mail only (Resend's SMTP: invitations, new-device sign-in mails). Nothing else is on it.
-# Website icons stay off (DISABLE_ICON_DOWNLOAD, vaultwarden.container). RUNBOOK.md, "Password vault".
-[Network]
-NetworkName=vault-out

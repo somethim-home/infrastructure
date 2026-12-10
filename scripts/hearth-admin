@@ -28,11 +28,11 @@ hearth-admin: recovery commands for Home's server.
   reset-password    Remove the owner's password, second steps and sessions,
                     then send a new setup link. Asks "type yes" first.
   restart [service] Restart one service: server (the default), database,
-                    cache, traefik, vault or monitor.
+                    cache, traefik or monitor.
   backup            Write a dump of the database to the backup folder.
   restore <file>    Put a dump back. Asks first and takes a backup first.
   wipe              Delete Home's data and start from zero. Keeps your media
-                    files, the vault and the secrets. Asks for the host name
+                    files and the secrets. Asks for the host name
                     and takes a backup first.
   help              Show this text.
 
@@ -49,7 +49,7 @@ command="${1:-help}"
 if [ "$local_mode" = 1 ]; then
   where="the test server on this laptop"
   unit_server=home-local-server unit_db=home-local-postgres unit_cache=home-local-valkey
-  unit_traefik=home-local-traefik unit_vault=home-local-vaultwarden unit_monitor=""
+  unit_traefik=home-local-traefik unit_monitor=""
   data_volume=home-local-data
   backup_dir="$HOME/.local/share/home-server/backups/postgres"
   env_file="$HOME/.config/home-local/home.env"
@@ -59,7 +59,7 @@ else
   target="${HEARTH_SSH:-home}"
   where="the home server ($target)"
   unit_server=home-server unit_db=postgres unit_cache=valkey
-  unit_traefik=traefik unit_vault=vaultwarden unit_monitor=beszel
+  unit_traefik=traefik unit_monitor=beszel
   data_volume=home-data
   backup_dir=/var/srv/media/backups/postgres
   env_file='$HOME/.config/home/home.env'
@@ -86,7 +86,7 @@ confirm_word() { # confirm_word <word> <question>: the person types the word, or
 cmd_status() {
   say "Status of $where:"
   local unit state health
-  for unit in "$unit_server" "$unit_db" "$unit_cache" "$unit_traefik" "$unit_vault" $unit_monitor; do
+  for unit in "$unit_server" "$unit_db" "$unit_cache" "$unit_traefik" $unit_monitor; do
     state="$(on "systemctl --user is-active $unit.service 2>/dev/null" || true)"
     health="$(on "podman inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' $unit 2>/dev/null" || true)"
     printf '  %-24s %-10s %s\n' "$unit" "${state:-unknown}" "${health:-no container}"
@@ -166,9 +166,8 @@ cmd_restart() {
     database | db | postgres) unit="$unit_db" ;;
     cache | valkey) unit="$unit_cache" ;;
     traefik) unit="$unit_traefik" ;;
-    vault | vaultwarden) unit="$unit_vault" ;;
     monitor | beszel) [ -n "$unit_monitor" ] || die "the monitor is not set up on $where"; unit="$unit_monitor" ;;
-    *) die "unknown service \"$name\": use server, database, cache, traefik, vault or monitor" ;;
+    *) die "unknown service \"$name\": use server, database, cache, traefik or monitor" ;;
   esac
   step "restarting $unit on $where"
   on "systemctl --user restart $unit.service" || die "$unit did not start again (journalctl --user -u $unit)"
@@ -227,7 +226,6 @@ cmd_wipe() {
   say ""
   say "This keeps:"
   say "  - your media files: films, series, books, photos, uploads and Files"
-  say "  - the vault ($unit_vault) and its data"
   say "  - every secret and key, the settings and the units"
   say "  - the dumps in $backup_dir"
   say ""

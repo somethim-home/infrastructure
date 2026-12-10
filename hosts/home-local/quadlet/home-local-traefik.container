@@ -1,9 +1,7 @@
 # LOCAL TEST COPY of hosts/home/quadlet/traefik.container (RUNBOOK.md, "Testing on the laptop"): the laptop's one entry
 # point and the only home-local unit that publishes a port. Differs from the server only where it must: plain HTTP on
-# the loopback, no certificate and no route out (`tailscale serve` keeps the vault's HTTPS), one port per app:
-# 127.0.0.1:18080 -> home-local-server (Medley and the browser), 127.0.0.1:8222 -> home-local-vaultwarden (the
-# laptop's `tailscale serve`). Its files: hosts/home-local/traefik/, copied to ~/.config/home-local/traefik/.
-# It keeps [Install] as long as the vault does: the vault is used daily through it.
+# the loopback, no certificate and no route out:
+# 127.0.0.1:18080 -> home-local-server (Medley and the browser). Its files: hosts/home-local/traefik/, copied to ~/.config/home-local/traefik/.
 [Unit]
 Description=Traefik (laptop test entry point)
 Wants=network-online.target
@@ -13,9 +11,8 @@ After=network-online.target
 ContainerName=home-local-traefik
 Image=docker.io/library/traefik:v3.7.13@sha256:24841fe2de7304c149343d877d2923b4c8800a38ba015dea9174c23b20e344a0
 Network=home-local-edge.network
-# The host ports here, the container ports in traefik.yml (entry points home and vault).
+# The host ports here, the container ports in traefik.yml (entry point home).
 PublishPort=127.0.0.1:18080:8080
-PublishPort=127.0.0.1:8222:8222
 User=65532:65532
 ReadOnly=true
 DropCapability=ALL
